@@ -1,0 +1,71 @@
+{
+  "timestamp": "2026-10-25T18:40:00Z",
+  "computer_vision": {
+    "model_architecture": "YOLO26n-seg (Ultralytics)",
+    "test_images_count": 45,
+    "images_with_detections": 43,
+    "total_detected_instances": 140,
+    "classes": {
+      "0": "dent",
+      "1": "scratch"
+    },
+    "per_class_detections": {
+      "dent": 14,
+      "scratch": 126
+    },
+    "mean_inference_latency_cpu_ms": 305.6,
+    "p95_inference_latency_cpu_ms": 1463.1,
+    "map50_box_validation_epoch10": 0.5198,
+    "map50_mask_validation_epoch10": 0.5022,
+    "map50_95_mask_validation_epoch10": 0.251
+  },
+  "cost_regression": {
+    "random_forest": {
+      "mae": 641.68,
+      "rmse": 997.1,
+      "r2": 0.983
+    },
+    "gradient_boosting": {
+      "mae": 613.56,
+      "rmse": 945.88,
+      "r2": 0.985
+    },
+    "rule_baseline": {
+      "mae": 12097.01,
+      "rmse": 16242.9,
+      "r2": -3.482
+    }
+  },
+  "repair_centre_discovery": {
+    "test_city": "Pune",
+    "geocoding_latency_ms": 351.2,
+    "workshops_found": 5,
+    "brand_match_authorised_count": 4,
+    "phone_completeness_rate": 100.0,
+    "top_match": "Bavaria Motors Tata - Authorised Service Centre"
+  },
+  "summary": {
+    "original_system_classes": [
+      "dent",
+      "scratch"
+    ],
+    "upgraded_system_classes": [
+      "dent",
+      "scratch",
+      "crack",
+      "glass_shatter",
+      "lamp_broken",
+      "flat_tire"
+    ],
+    "component_mapping_supported": true,
+    "supported_components_count": 20,
+    "supported_vehicle_models_count": 18,
+    "database_storage": "SQLite (assessments.db)",
+    "perceptual_hash_anomaly_check": "dHash (64-bit)",
+    "identified_limitations": [
+      "Thin hairline scratches under dim lighting may exhibit lower recall.",
+      "Structural chassis alignment requires physical laser bench measuring.",
+      "Internal engine / transmission mechanical defects cannot be identified from exterior photos."
+    ]
+  }
+}

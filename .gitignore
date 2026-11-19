@@ -1,0 +1,15 @@
+# Node dependencies
+node_modules/
+node_modules-preserved/
+node_modules-preserved-source/
+.npm-cache/
+.vite-cache/
+dist/
+
+# Python virtual environment & cache
+backend/.venv/
+**/__pycache__/
+*.pyc
+
+# Local backup directory
+.project_backup/

@@ -1,0 +1,33 @@
+{
+  "model_checkpoint": "backend/runs/segment/runs/yolo26n_seg_10epoch_finetune/weights/best.pt",
+  "base_architecture": "YOLO26n-seg (Ultralytics)",
+  "operating_thresholds": {
+    "high_confidence_certified_precision": {
+      "threshold": 0.50,
+      "test_set_mask_precision": 0.904,
+      "test_set_box_precision": 0.876,
+      "test_set_mask_recall": 0.620,
+      "description": "Operating point where empirical precision on the held-out test dataset reaches >= 90% (90.4%). Certified for preliminary automated quote."
+    },
+    "maximum_precision_conservative": {
+      "threshold": 0.55,
+      "test_set_mask_precision": 0.929,
+      "test_set_box_precision": 0.904,
+      "test_set_mask_recall": 0.603,
+      "description": "Conservative operating point where both box and mask precision exceed 90% (92.9% mask, 90.4% box)."
+    },
+    "tentative_detection_high_recall": {
+      "threshold": 0.25,
+      "test_set_mask_precision": 0.825,
+      "test_set_mask_recall": 0.680,
+      "description": "Sensitive threshold capturing faint hairline scratches; requires surveyor manual review warning."
+    }
+  },
+  "scratch_enhancement": {
+    "adaptive_clahe_enabled": true,
+    "contrast_std_trigger": 52.0,
+    "clip_limit": 2.2,
+    "tile_grid_size": [8, 8],
+    "color_space": "LAB_luminance_channel"
+  }
+}

@@ -1,0 +1,102 @@
+{
+  "manifest_version": "1.0",
+  "generated_at": "2026-10-25T18:25:00Z",
+  "project_name": "AI-Based Car Damage Assessment and Insurance Assistance System",
+  "datasets": [
+    {
+      "id": "current_roboflow_dent_scratch",
+      "name": "Car Damage Segmentation (v07lz v2)",
+      "official_source": "https://universe.roboflow.com/car-damage-ymlgz/car-damage-segmentation-v07lz/dataset/2",
+      "status": "integrated_active",
+      "license": "CC BY 4.0",
+      "commercial_use_permitted": true,
+      "academic_use_permitted": true,
+      "format": "yolo_segmentation",
+      "image_count": {
+        "train": 662,
+        "valid": 78,
+        "test": 38,
+        "total": 778
+      },
+      "actual_categories": ["dent", "scratch"],
+      "annotation_type": "instance_segmentation_polygon",
+      "vehicle_part_labels_included": false,
+      "model_compatibility": "YOLO26n-seg, YOLOv8-seg, YOLOv11-seg",
+      "role": "Active training and validation baseline"
+    },
+    {
+      "id": "cardd_benchmark",
+      "name": "CarDD (Car Damage Detection Dataset)",
+      "official_source": "https://github.com/AutonomousDrivingVision/CarDD",
+      "status": "candidate_supported",
+      "license": "Academic / Non-Commercial Research License",
+      "commercial_use_permitted": false,
+      "academic_use_permitted": true,
+      "format": "coco_json_and_voc",
+      "image_count": {
+        "total": 4000
+      },
+      "actual_categories": ["dent", "scratch", "crack", "glass shatter", "lamp broken", "flat tire"],
+      "annotation_type": "instance_segmentation_and_bbox",
+      "vehicle_part_labels_included": false,
+      "model_compatibility": "Convertible to YOLO polygon format via dataset_pipeline.py",
+      "role": "Benchmark for multi-class damage extension"
+    },
+    {
+      "id": "carparts_instance_seg",
+      "name": "Car Parts Segmentation Benchmark",
+      "official_source": "https://universe.roboflow.com/car-parts-segmentation",
+      "status": "candidate_supported",
+      "license": "CC BY 4.0",
+      "commercial_use_permitted": true,
+      "academic_use_permitted": true,
+      "format": "yolo_segmentation",
+      "image_count": {
+        "total": 3800
+      },
+      "actual_categories": [
+        "front_bumper",
+        "rear_bumper",
+        "bonnet",
+        "front_door",
+        "rear_door",
+        "fender",
+        "quarter_panel",
+        "windshield",
+        "rear_windshield",
+        "headlight",
+        "tail_light",
+        "side_mirror",
+        "wheel",
+        "grille"
+      ],
+      "annotation_type": "instance_segmentation_polygon",
+      "vehicle_part_labels_included": true,
+      "model_compatibility": "YOLO-seg compatible",
+      "role": "Vehicle component identification and spatial overlap mapping"
+    }
+  ],
+  "proposed_categories_audit": {
+    "exterior_body": {
+      "dent": {"trainable": true, "source_dataset": "current_roboflow_dent_scratch / cardd"},
+      "scratch": {"trainable": true, "source_dataset": "current_roboflow_dent_scratch / cardd"},
+      "crack": {"trainable": true, "source_dataset": "cardd_benchmark"},
+      "deep_dent": {"trainable": false, "reason": "Lacks independent discrete label in public datasets; classified via area/depth severity rules"},
+      "paint_peel_or_chipping": {"trainable": false, "reason": "Usually merged into scratch/paint damage in public labels; mapped via fallback rules"},
+      "bumper_damage": {"trainable": true, "method": "Spatial intersection of damage (dent/scratch/crack) with detected bumper component"},
+      "broken_mirror": {"trainable": true, "method": "CarDD crack/lamp or car parts mirror damage intersection"}
+    },
+    "glass_and_lighting": {
+      "cracked_windshield": {"trainable": true, "source_dataset": "cardd (glass shatter) & component windshield overlap"},
+      "broken_headlight": {"trainable": true, "source_dataset": "cardd (lamp broken) & component headlight overlap"},
+      "broken_tail_light": {"trainable": true, "source_dataset": "cardd (lamp broken) & component tail light overlap"}
+    },
+    "wheel_and_tyre": {
+      "flat_tyre": {"trainable": true, "source_dataset": "cardd_benchmark"},
+      "damaged_alloy_wheel": {"trainable": false, "reason": "Lacks sufficient public segmentation ground truth"}
+    },
+    "structural": {
+      "major_deformation_crumple": {"trainable": false, "reason": "Requires professional inspection fallback rather than automated certainty"}
+    }
+  }
+}
