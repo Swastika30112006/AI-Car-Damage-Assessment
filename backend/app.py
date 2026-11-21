@@ -19,7 +19,15 @@ from pydantic import BaseModel, Field
 
 from backend.component_mapper import STANDARD_VEHICLE_COMPONENTS, ComponentDamageMapper
 from backend.cost_engine import CostPredictionEngine
-from backend.database import check_duplicate_image, init_db, list_recent_assessments, save_assessment
+from backend.database import (
+    check_duplicate_image,
+    get_assessment_by_claim_id,
+    get_assessment_by_id,
+    init_db,
+    list_recent_assessments,
+    save_assessment,
+    update_assessment_blockchain,
+)
 from backend.insurance_engine import (
     AdvancedSeverityEngine,
     ImageQualityChecker,
@@ -31,6 +39,23 @@ from backend.vehicle_recognizer import VehicleRecognitionEngine
 from backend.vehicles_catalog import VEHICLE_CATALOG, get_vehicle_info, list_supported_vehicles
 from backend.ann_module.predict import ANNDamagePredictor, get_ann_predictor
 from backend.ann_module.train import run_training_pipeline
+
+import sys
+from datetime import datetime
+
+# Initialize Blockchain Verification Module
+BLOCKCHAIN_PYTHON_DIR = Path(__file__).resolve().parent.parent / "blockchain" / "python"
+if str(BLOCKCHAIN_PYTHON_DIR) not in sys.path:
+    sys.path.insert(0, str(BLOCKCHAIN_PYTHON_DIR))
+
+try:
+    from hash_generator import build_canonical_report, generate_report_hash, get_protected_fields, to_canonical_json
+    from blockchain_service import BlockchainService
+    from claim_verification import ClaimVerifier, generate_unique_claim_id
+    BLOCKCHAIN_AVAILABLE = True
+except Exception as bc_err:
+    logger.warning("Blockchain module loading disabled: %s", bc_err)
+    BLOCKCHAIN_AVAILABLE = False
 
 logger = logging.getLogger("autosure_app")
 logging.basicConfig(level=logging.INFO)
@@ -79,6 +104,20 @@ async def lifespan(app: FastAPI):
     app.state.vehicle_recognizer = VehicleRecognitionEngine()
     app.state.ann_predictor = get_ann_predictor()
     app.state.engine_type = "cv_fallback"
+
+    # Initialize Blockchain Claim Verification
+    if BLOCKCHAIN_AVAILABLE:
+        try:
+            app.state.blockchain_service = BlockchainService()
+            app.state.claim_verifier = ClaimVerifier(app.state.blockchain_service)
+            logger.info("Blockchain Service initialized successfully.")
+        except Exception as bc_init_err:
+            logger.warning("Blockchain service initialization notice: %s", bc_init_err)
+            app.state.blockchain_service = None
+            app.state.claim_verifier = None
+    else:
+        app.state.blockchain_service = None
+        app.state.claim_verifier = None
 
     if ULTRALYTICS_AVAILABLE:
         try:
@@ -142,6 +181,20 @@ class ClaimAnalyzeRequest(BaseModel):
     estimated_cost_max: float = Field(..., example=12000.0)
     vehicle_key: Optional[str] = Field(None, example="tata_nexon")
     image_dhash: Optional[str] = Field(None)
+
+
+class BlockchainRegisterRequest(BaseModel):
+    claimId: Optional[str] = Field(None, example="CLM-2026-A1B2C3D4")
+    assessmentId: Optional[str] = Field(None, example="UUID-STRING")
+    report: Optional[Dict[str, Any]] = Field(None)
+
+
+class BlockchainVerifyRequest(BaseModel):
+    claimId: str = Field(..., example="CLM-2026-A1B2C3D4")
+    report: Optional[Dict[str, Any]] = Field(None)
+    assessmentId: Optional[str] = Field(None)
+    tamperField: Optional[str] = Field(None, description="Optional field to mutate for demonstrating tamper detection")
+    tamperValue: Optional[Any] = Field(None, description="Altered value to inject into tamperField")
 
 
 class ANNPredictRequest(BaseModel):
@@ -584,7 +637,56 @@ async def predict_damage(
                 f"Claimed amount (₹{claimed_amount:,.0f}) substantially exceeds the estimated maximum repair cost (₹{total_repair_max:,.0f}). Requires surveyor invoice audit."
             )
 
-    # 7. Save Assessment to Database
+    # 7. Blockchain Canonical Hash & Claim ID Generation
+    claim_id = generate_unique_claim_id() if BLOCKCHAIN_AVAILABLE else f"CLM-2026-{uuid.uuid4().hex[:8].upper()}"
+    now_iso = datetime.utcnow().isoformat() + "Z"
+
+    report_dict = {
+        "claim_id": claim_id,
+        "vehicle_make": veh_info.make if veh_info else "",
+        "vehicle_model": veh_info.model if veh_info else (effective_model or "Unidentified"),
+        "vehicle_year": vehicle_year,
+        "vehicle_variant": vehicle_variant or "",
+        "overall_severity": overall_insurance.get("overallSeverity", "moderate"),
+        "total_detections": len(processed_detections),
+        "damage_instances": processed_detections,
+        "repair_cost_min": overall_cost_range[0] if overall_cost_range else 0,
+        "repair_cost_max": overall_cost_range[1] if overall_cost_range else 0,
+        "currency": "INR",
+        "assessment_timestamp": now_iso,
+    }
+    report_hash = generate_report_hash(report_dict) if BLOCKCHAIN_AVAILABLE else ""
+
+    bc_info = {
+        "claimId": claim_id,
+        "reportHash": report_hash,
+        "isRegistered": False,
+        "status": "READY_FOR_REGISTRATION",
+        "txHash": None,
+        "blockNumber": None,
+        "registeredBy": None,
+        "timestamp": None,
+        "verification": None,
+    }
+
+    if BLOCKCHAIN_AVAILABLE:
+        try:
+            bc_svc: Optional[BlockchainService] = getattr(request.app.state, "blockchain_service", None)
+            if bc_svc:
+                conn_status = bc_svc.check_connection()
+                if conn_status.get("connected"):
+                    reg_res = bc_svc.register_claim(claim_id, report_hash)
+                    if reg_res.get("success"):
+                        bc_info["isRegistered"] = True
+                        bc_info["status"] = "REGISTERED_ON_CHAIN"
+                        bc_info["txHash"] = reg_res.get("tx_hash")
+                        bc_info["blockNumber"] = reg_res.get("block_number")
+                        bc_info["registeredBy"] = reg_res.get("registered_by")
+                        bc_info["timestamp"] = reg_res.get("timestamp")
+        except Exception as bc_exc:
+            logger.warning("Blockchain auto-registration notice: %s", bc_exc)
+
+    # 8. Save Assessment to Database
     assessment_id = save_assessment(
         vehicle_make=veh_info.make if veh_info else None,
         vehicle_model=veh_info.model if veh_info else (effective_model or "Unidentified"),
@@ -598,14 +700,21 @@ async def predict_damage(
         repair_cost_range=overall_cost_range,
         claim_amount_range=overall_insurance["estimatedClaimRange"],
         anomaly_flags=anomaly_flags,
+        claim_id=claim_id,
+        report_hash=report_hash,
+        blockchain_tx_hash=bc_info.get("txHash"),
+        blockchain_status=bc_info.get("status"),
     )
 
-    # 8. Encode Annotated Image
+    # 9. Encode Annotated Image
     _, enc_img = cv2.imencode(".jpg", annotated, [cv2.IMWRITE_JPEG_QUALITY, 90])
     b64_image = "data:image/jpeg;base64," + base64.b64encode(enc_img).decode("ascii")
 
     return {
         "assessmentId": assessment_id,
+        "claimId": claim_id,
+        "reportHash": report_hash,
+        "blockchain": bc_info,
         "vehicle": {
             "modelKey": effective_model,
             "displayName": veh_display,
@@ -807,4 +916,134 @@ def trigger_ann_training(epochs: int = Query(120), request: Request = None):
     if request and hasattr(request.app.state, "ann_predictor"):
         request.app.state.ann_predictor = ANNDamagePredictor()
     return report
+
+
+# ---------------------------------------------------------
+# Blockchain Claim Verification Endpoints
+# ---------------------------------------------------------
+
+@app.get("/api/blockchain/status")
+def get_blockchain_status(request: Request):
+    """Returns connection status to Ethereum JSON-RPC network, contract deployment address, and block number."""
+    bc_svc: Optional[BlockchainService] = getattr(request.app.state, "blockchain_service", None)
+    if not bc_svc:
+        bc_svc = BlockchainService()
+    return bc_svc.check_connection()
+
+
+@app.post("/api/blockchain/register")
+def register_claim_on_blockchain(req: BlockchainRegisterRequest, request: Request):
+    """Registers a vehicle damage assessment claim report hash onto the Ethereum smart contract."""
+    verifier: Optional[ClaimVerifier] = getattr(request.app.state, "claim_verifier", None)
+    if not verifier:
+        verifier = ClaimVerifier()
+
+    report_data = dict(req.report) if req.report else {}
+    claim_id = req.claimId
+
+    if req.assessmentId:
+        db_rec = get_assessment_by_id(req.assessmentId)
+        if db_rec:
+            if not claim_id:
+                claim_id = db_rec.get("claimId")
+            if not report_data:
+                report_data = {
+                    "claim_id": claim_id,
+                    "vehicle_make": db_rec.get("vehicleMake") or "",
+                    "vehicle_model": db_rec.get("vehicleModel") or "",
+                    "vehicle_year": db_rec.get("vehicleYear"),
+                    "vehicle_variant": db_rec.get("vehicleVariant") or "",
+                    "overall_severity": "moderate",
+                    "total_detections": db_rec.get("totalDetections", 0),
+                    "damage_instances": db_rec.get("detections", []),
+                    "repair_cost_min": db_rec.get("repairCostRange", [0, 0])[0],
+                    "repair_cost_max": db_rec.get("repairCostRange", [0, 0])[1],
+                    "currency": "INR",
+                    "assessment_timestamp": db_rec.get("createdAt"),
+                }
+
+    if not claim_id and report_data.get("claim_id"):
+        claim_id = report_data["claim_id"]
+
+    if not claim_id:
+        claim_id = generate_unique_claim_id()
+
+    report_data["claim_id"] = claim_id
+    reg_result = verifier.register_assessment(report_data)
+
+    if reg_result.get("success"):
+        if req.assessmentId:
+            update_assessment_blockchain(
+                assessment_id=req.assessmentId,
+                claim_id=claim_id,
+                report_hash=reg_result.get("report_hash"),
+                tx_hash=reg_result.get("tx_hash"),
+                status="REGISTERED_ON_CHAIN",
+                timestamp=reg_result.get("timestamp"),
+            )
+
+    return reg_result
+
+
+@app.post("/api/blockchain/verify")
+def verify_claim_report(req: BlockchainVerifyRequest, request: Request):
+    """
+    Cryptographically verifies a damage assessment report against the on-chain smart contract.
+    Supports optional tamperField/tamperValue injection to test and demonstrate tamper detection.
+    """
+    verifier: Optional[ClaimVerifier] = getattr(request.app.state, "claim_verifier", None)
+    if not verifier:
+        verifier = ClaimVerifier()
+
+    report_data = dict(req.report) if req.report else {}
+    claim_id = req.claimId
+
+    # If report not provided, look up from DB by claim_id or assessment_id
+    if not report_data:
+        db_rec = None
+        if req.assessmentId:
+            db_rec = get_assessment_by_id(req.assessmentId)
+        if not db_rec and claim_id:
+            db_rec = get_assessment_by_claim_id(claim_id)
+
+        if db_rec:
+            report_data = {
+                "claim_id": claim_id,
+                "vehicle_make": db_rec.get("vehicleMake") or "",
+                "vehicle_model": db_rec.get("vehicleModel") or "",
+                "vehicle_year": db_rec.get("vehicleYear"),
+                "vehicle_variant": db_rec.get("vehicleVariant") or "",
+                "overall_severity": "moderate",
+                "total_detections": db_rec.get("totalDetections", 0),
+                "damage_instances": db_rec.get("detections", []),
+                "repair_cost_min": db_rec.get("repairCostRange", [0, 0])[0],
+                "repair_cost_max": db_rec.get("repairCostRange", [0, 0])[1],
+                "currency": "INR",
+                "assessment_timestamp": db_rec.get("createdAt"),
+            }
+
+    # If simulation of tampering requested, modify the specified field
+    if req.tamperField:
+        report_data = dict(report_data)
+        report_data[req.tamperField] = req.tamperValue
+
+    result = verifier.verify_assessment(claim_id, report_data)
+    return result
+
+
+@app.get("/api/blockchain/claim/{claim_id}")
+def get_blockchain_claim_record(claim_id: str, request: Request):
+    """Retrieves registered claim hash and metadata from Ethereum blockchain and SQLite DB."""
+    bc_svc: Optional[BlockchainService] = getattr(request.app.state, "blockchain_service", None)
+    if not bc_svc:
+        bc_svc = BlockchainService()
+
+    on_chain = bc_svc.get_claim(claim_id)
+    db_rec = get_assessment_by_claim_id(claim_id)
+
+    return {
+        "claimId": claim_id,
+        "onChainRecord": on_chain,
+        "databaseRecord": db_rec,
+    }
 

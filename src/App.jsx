@@ -61,10 +61,19 @@ function App() {
   // History State
   const [historyList, setHistoryList] = useState([]);
 
+  // Blockchain State
+  const [blockchainStatus, setBlockchainStatus] = useState(null);
+  const [blockchainLoading, setBlockchainLoading] = useState(false);
+  const [verificationResult, setVerificationResult] = useState(null);
+  const [tamperState, setTamperState] = useState(null); // null, 'repair_cost_max', 'overall_severity'
+  const [searchClaimId, setSearchClaimId] = useState('');
+  const [searchedClaimData, setSearchedClaimData] = useState(null);
+  const [searchClaimLoading, setSearchClaimLoading] = useState(false);
+
   const inputRef = useRef(null);
   const requestId = useRef(0);
 
-  // Load supported vehicles on initial mount
+  // Load supported vehicles and blockchain status on initial mount
   useEffect(() => {
     fetch('/api/vehicles')
       .then((res) => res.json())
@@ -82,7 +91,113 @@ function App() {
       .catch(() => {});
 
     loadRecentHistory();
+    loadBlockchainStatus();
   }, []);
+
+  const loadBlockchainStatus = async () => {
+    try {
+      const res = await fetch('/api/blockchain/status');
+      if (res.ok) {
+        const data = await res.json();
+        setBlockchainStatus(data);
+      }
+    } catch (e) {
+      console.warn('Blockchain status check notice:', e);
+    }
+  };
+
+  const handleVerifyClaim = async (claimId, tamperField = null, tamperValue = null) => {
+    const targetClaimId = claimId || prediction?.claimId || prediction?.blockchain?.claimId;
+    if (!targetClaimId) return;
+    setBlockchainLoading(true);
+    try {
+      const res = await fetch('/api/blockchain/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          claimId: targetClaimId,
+          assessmentId: prediction?.assessmentId,
+          tamperField,
+          tamperValue,
+        }),
+      });
+      const data = await res.json();
+      setVerificationResult(data);
+      if (tamperField) {
+        setTamperState(tamperField);
+      } else {
+        setTamperState(null);
+      }
+    } catch (err) {
+      setVerificationResult({
+        isValid: false,
+        status: 'CONNECTION_ERROR',
+        color: 'GRAY',
+        message: 'Could not connect to blockchain verification service.',
+      });
+    } finally {
+      setBlockchainLoading(false);
+    }
+  };
+
+  const handleRegisterClaim = async (assessmentId, claimId) => {
+    const aid = assessmentId || prediction?.assessmentId;
+    const cid = claimId || prediction?.claimId || prediction?.blockchain?.claimId;
+    if (!aid && !cid) return;
+    setBlockchainLoading(true);
+    try {
+      const res = await fetch('/api/blockchain/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          assessmentId: aid,
+          claimId: cid,
+        }),
+      });
+      const data = await res.json();
+      if (data.success) {
+        setPrediction((prev) => {
+          if (!prev) return prev;
+          return {
+            ...prev,
+            blockchain: {
+              ...(prev.blockchain || {}),
+              isRegistered: true,
+              status: 'REGISTERED_ON_CHAIN',
+              txHash: data.tx_hash,
+              blockNumber: data.block_number,
+              registeredBy: data.registered_by,
+              timestamp: data.timestamp,
+            },
+          };
+        });
+        loadRecentHistory();
+        loadBlockchainStatus();
+      }
+    } catch (err) {
+      console.error('Registration failed:', err);
+    } finally {
+      setBlockchainLoading(false);
+    }
+  };
+
+  const handleSearchClaim = async (cid) => {
+    const idToSearch = cid || searchClaimId;
+    if (!idToSearch) return;
+    setSearchClaimLoading(true);
+    setSearchedClaimData(null);
+    try {
+      const res = await fetch(`/api/blockchain/claim/${encodeURIComponent(idToSearch.trim())}`);
+      if (res.ok) {
+        const data = await res.json();
+        setSearchedClaimData(data);
+      }
+    } catch (err) {
+      console.error('Claim search failed:', err);
+    } finally {
+      setSearchClaimLoading(false);
+    }
+  };
 
   // Load vehicle details when selected model changes
   useEffect(() => {
@@ -393,6 +508,19 @@ function App() {
           </button>
           <button
             type="button"
+            className={`nav-tab ${activeTab === 'blockchain' ? 'active' : ''}`}
+            onClick={() => {
+              setActiveTab('blockchain');
+              loadBlockchainStatus();
+              if (prediction?.claimId && !verificationResult) {
+                handleVerifyClaim(prediction.claimId);
+              }
+            }}
+          >
+            ⛓️ Blockchain Verification
+          </button>
+          <button
+            type="button"
             className={`nav-tab ${activeTab === 'history' ? 'active' : ''}`}
             onClick={() => setActiveTab('history')}
           >
@@ -400,14 +528,14 @@ function App() {
           </button>
         </nav>
 
-        <div className="secure-note">
+        <div className="secure-note" title={blockchainStatus?.connected ? `Connected to ${blockchainStatus.network}` : 'Local Blockchain Standby'}>
           <span className="lock" aria-hidden="true">
             <svg viewBox="0 0 16 16" fill="none">
               <rect x="3" y="7" width="10" height="7" rx="1.5" stroke="currentColor" strokeWidth="1.4" />
               <path d="M5.5 7V5a2.5 2.5 0 015 0v2" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
             </svg>
           </span>
-          <span>Encrypted Session</span>
+          <span>{blockchainStatus?.connected ? '⛓️ Ethereum Secured' : 'Encrypted Session'}</span>
         </div>
       </header>
 
@@ -899,6 +1027,87 @@ function App() {
                       </div>
                     )}
 
+                    {/* SECTION: Blockchain Integrity & Claim Verification */}
+                    <section className="blockchain-integrity-card" aria-label="Blockchain Claim Verification">
+                      <div className="bc-card-header">
+                        <div className="bc-title-wrap">
+                          <span className="bc-icon-badge">⛓️</span>
+                          <div>
+                            <h3>Blockchain Claim Integrity</h3>
+                            <p className="bc-subtitle">Immutable SHA-256 Record on Ethereum Smart Contract VehicleDamageClaims.sol</p>
+                          </div>
+                        </div>
+                        <div>
+                          {prediction.blockchain?.isRegistered || prediction.blockchain?.status === 'REGISTERED_ON_CHAIN' ? (
+                            <span className="bc-status-pill registered">
+                              <span className="bc-pulse"></span> Registered on Blockchain
+                            </span>
+                          ) : (
+                            <span className="bc-status-pill pending">
+                              ○ Ready to Register
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="bc-meta-grid">
+                        <div className="bc-meta-cell">
+                          <span className="bc-meta-label">Claim Identifier</span>
+                          <span className="bc-meta-value"><strong>{prediction.claimId || prediction.blockchain?.claimId || 'Generating...'}</strong></span>
+                        </div>
+                        <div className="bc-meta-cell">
+                          <span className="bc-meta-label">SHA-256 Report Hash</span>
+                          <span className="bc-meta-value mono-hash" title={prediction.reportHash || prediction.blockchain?.reportHash}>
+                            {((prediction.reportHash || prediction.blockchain?.reportHash) || '').slice(0, 16)}...{((prediction.reportHash || prediction.blockchain?.reportHash) || '').slice(-8)}
+                          </span>
+                        </div>
+                        <div className="bc-meta-cell">
+                          <span className="bc-meta-label">On-Chain Tx Hash</span>
+                          <span className="bc-meta-value mono-hash" title={prediction.blockchain?.txHash || 'Pending registration'}>
+                            {prediction.blockchain?.txHash ? `${prediction.blockchain.txHash.slice(0, 14)}...` : 'Pending Registration'}
+                          </span>
+                        </div>
+                        <div className="bc-meta-cell">
+                          <span className="bc-meta-label">Block Number</span>
+                          <span className="bc-meta-value">{prediction.blockchain?.blockNumber ? `#${prediction.blockchain.blockNumber}` : 'Local Block'}</span>
+                        </div>
+                      </div>
+
+                      <div className="bc-button-row">
+                        <button
+                          type="button"
+                          className="bc-btn primary"
+                          disabled={blockchainLoading}
+                          onClick={() => {
+                            setActiveTab('blockchain');
+                            handleVerifyClaim(prediction.claimId);
+                          }}
+                        >
+                          🔍 Verify Report Authenticity
+                        </button>
+                        {(!prediction.blockchain?.isRegistered && prediction.blockchain?.status !== 'REGISTERED_ON_CHAIN') && (
+                          <button
+                            type="button"
+                            className="bc-btn secondary"
+                            disabled={blockchainLoading}
+                            onClick={() => handleRegisterClaim(prediction.assessmentId, prediction.claimId)}
+                          >
+                            📝 Register on Blockchain Now
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="bc-btn secondary"
+                          onClick={() => {
+                            setActiveTab('blockchain');
+                            loadBlockchainStatus();
+                          }}
+                        >
+                          ⛓️ Open Blockchain Audit Tab →
+                        </button>
+                      </div>
+                    </section>
+
                     {/* Detections List */}
                     {hasDetections ? (
                       <ul className="detection-list">
@@ -1386,6 +1595,7 @@ function App() {
                       <tr>
                         <th>Date</th>
                         <th>Vehicle</th>
+                        <th>Claim ID / Blockchain</th>
                         <th>File</th>
                         <th>Damages</th>
                         <th>Repair Estimate</th>
@@ -1398,6 +1608,20 @@ function App() {
                         <tr key={item.id}>
                           <td>{new Date(item.createdAt).toLocaleDateString('en-IN', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</td>
                           <td><strong>{item.vehicle}</strong> ({item.year || '2024'})</td>
+                          <td>
+                            {item.claimId ? (
+                              <div>
+                                <span className="bc-meta-value" style={{ fontSize: '11px' }}><strong>{item.claimId}</strong></span>
+                                <div>
+                                  <span className={`bc-status-pill ${item.blockchainStatus === 'REGISTERED_ON_CHAIN' ? 'registered' : 'pending'}`} style={{ fontSize: '9.5px', padding: '1px 5px' }}>
+                                    {item.blockchainStatus === 'REGISTERED_ON_CHAIN' ? 'Verified on Chain' : 'Ready'}
+                                  </span>
+                                </div>
+                              </div>
+                            ) : (
+                              <span style={{ color: '#94a3b8' }}>—</span>
+                            )}
+                          </td>
                           <td>{item.fileName}</td>
                           <td><span className="count-badge">{item.totalDetections}</span></td>
                           <td className="table-price">{formatRange(item.repairCostRange)}</td>
@@ -1419,6 +1643,286 @@ function App() {
                   <span>No past assessments stored yet. Upload a photo to create your first session.</span>
                 </div>
               )}
+            </div>
+          </div>
+        )}
+
+        {/* TAB 6: BLOCKCHAIN CLAIM VERIFICATION */}
+        {activeTab === 'blockchain' && (
+          <div className="tab-pane">
+            <div className="eyebrow"><span className="eyebrow-dot" /> ETHEREUM SMART CONTRACT VERIFICATION</div>
+            <h1>Blockchain-Based Secure Insurance Claim Verification</h1>
+            <p className="intro">
+              Cryptographically secure, tamper-evident verification of vehicle damage assessment reports using SHA-256 canonical hashing deployed on Ethereum smart contract <code>VehicleDamageClaims.sol</code>.
+            </p>
+
+            {/* Network Status Banner */}
+            <div className="blockchain-network-banner">
+              <div className="bc-net-status">
+                <span className={`bc-net-indicator ${blockchainStatus?.connected ? 'online' : 'offline'}`} />
+                <div className="bc-net-info">
+                  <strong>{blockchainStatus?.connected ? 'Blockchain Node Connected' : 'Blockchain Node Disconnected'}</strong>
+                  <span>{blockchainStatus?.network || 'Hardhat Localhost (Chain ID 31337)'}</span>
+                </div>
+              </div>
+              <div className="bc-net-details">
+                <div className="bc-net-stat-item">
+                  <span>Smart Contract</span>
+                  <strong title={blockchainStatus?.contractAddress}>{blockchainStatus?.contractAddress ? `${blockchainStatus.contractAddress.slice(0, 10)}...${blockchainStatus.contractAddress.slice(-6)}` : '0x5FbDB2...80aa3'}</strong>
+                </div>
+                <div className="bc-net-stat-item">
+                  <span>Current Block</span>
+                  <strong>#{blockchainStatus?.blockNumber ?? '—'}</strong>
+                </div>
+                <div className="bc-net-stat-item">
+                  <span>Deployer Wallet</span>
+                  <strong title={blockchainStatus?.deployerAddress}>{blockchainStatus?.deployerAddress ? `${blockchainStatus.deployerAddress.slice(0, 8)}...${blockchainStatus.deployerAddress.slice(-4)}` : '0xf39F...2266'}</strong>
+                </div>
+              </div>
+            </div>
+
+            {/* Verification Verdict Display */}
+            {verificationResult && (
+              <div className={`bc-verdict-panel ${verificationResult.color?.toLowerCase() || 'gray'}`}>
+                <div className="bc-verdict-header">
+                  <span className="bc-verdict-icon">
+                    {verificationResult.status === 'VERIFIED_MATCH' && '🛡️'}
+                    {verificationResult.status === 'TAMPER_DETECTED' && '🚨'}
+                    {verificationResult.status === 'CLAIM_NOT_FOUND' && '❓'}
+                    {verificationResult.status === 'CONNECTION_ERROR' && '🔌'}
+                  </span>
+                  <div>
+                    <h2>
+                      {verificationResult.status === 'VERIFIED_MATCH' && 'Report Authenticity Verified (100% Cryptographic Match)'}
+                      {verificationResult.status === 'TAMPER_DETECTED' && 'CRITICAL ALERT: Claim Report Tamper Detected!'}
+                      {verificationResult.status === 'CLAIM_NOT_FOUND' && 'Claim ID Not Found on Blockchain Ledger'}
+                      {verificationResult.status === 'CONNECTION_ERROR' && 'Blockchain Network Unreachable'}
+                    </h2>
+                    <p>{verificationResult.message}</p>
+                  </div>
+                </div>
+
+                {verificationResult.stored_hash && (
+                  <div className="bc-comparison-box">
+                    <div className="bc-hash-compare-row">
+                      <span>Immutable Stored On-Chain Hash:</span>
+                      <span className="bc-hash-val">{verificationResult.stored_hash}</span>
+                    </div>
+                    <div className="bc-hash-compare-row">
+                      <span>Submitted Report Recomputed Hash:</span>
+                      <span className={`bc-hash-val ${verificationResult.is_valid ? 'match' : 'mismatch'}`}>
+                        {verificationResult.submitted_hash}
+                      </span>
+                    </div>
+                    {verificationResult.timestamp && (
+                      <div className="bc-hash-compare-row">
+                        <span>Block Timestamp:</span>
+                        <span>{new Date(verificationResult.timestamp * 1000).toLocaleString('en-IN')}</span>
+                      </div>
+                    )}
+                    {verificationResult.registered_by && (
+                      <div className="bc-hash-compare-row">
+                        <span>Registering Wallet:</span>
+                        <span>{verificationResult.registered_by}</span>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Active Assessment Claim Details */}
+            {prediction ? (
+              <div className="card" style={{ marginBottom: '22px' }}>
+                <div className="bc-card-header">
+                  <div>
+                    <h3 style={{ margin: 0, fontSize: '16px' }}>Active Assessment Claim Record</h3>
+                    <p className="bc-subtitle">Target report ready for cryptographic auditing</p>
+                  </div>
+                  <div>
+                    {prediction.blockchain?.isRegistered || prediction.blockchain?.status === 'REGISTERED_ON_CHAIN' ? (
+                      <span className="bc-status-pill registered">
+                        <span className="bc-pulse"></span> Registered on Blockchain
+                      </span>
+                    ) : (
+                      <span className="bc-status-pill pending">
+                        ○ Ready to Register
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="bc-meta-grid" style={{ marginBottom: '16px' }}>
+                  <div className="bc-meta-cell">
+                    <span className="bc-meta-label">Claim Identifier</span>
+                    <span className="bc-meta-value"><strong>{prediction.claimId || prediction.blockchain?.claimId}</strong></span>
+                  </div>
+                  <div className="bc-meta-cell">
+                    <span className="bc-meta-label">Vehicle</span>
+                    <span className="bc-meta-value">{selectedMake} {prediction.vehicle?.model || 'Vehicle'} ({selectedYear})</span>
+                  </div>
+                  <div className="bc-meta-cell">
+                    <span className="bc-meta-label">Estimated Repair Cost</span>
+                    <span className="bc-meta-value">{formatRange(prediction.overallRepairCost?.range)}</span>
+                  </div>
+                  <div className="bc-meta-cell">
+                    <span className="bc-meta-label">Detected Damage Regions</span>
+                    <span className="bc-meta-value">{prediction.totalDetections || 0} region(s)</span>
+                  </div>
+                  <div className="bc-meta-cell" style={{ gridColumn: '1 / -1' }}>
+                    <span className="bc-meta-label">SHA-256 Canonical Report Hash</span>
+                    <span className="bc-meta-value mono-hash">{prediction.reportHash || prediction.blockchain?.reportHash}</span>
+                  </div>
+                </div>
+
+                <div className="bc-button-row">
+                  <button
+                    type="button"
+                    className="bc-btn primary"
+                    disabled={blockchainLoading}
+                    onClick={() => handleVerifyClaim(prediction.claimId)}
+                  >
+                    {blockchainLoading ? 'Verifying on-chain...' : '🔍 Verify Authentic Report (Normal Check)'}
+                  </button>
+
+                  {(!prediction.blockchain?.isRegistered && prediction.blockchain?.status !== 'REGISTERED_ON_CHAIN') && (
+                    <button
+                      type="button"
+                      className="bc-btn secondary"
+                      disabled={blockchainLoading}
+                      onClick={() => handleRegisterClaim(prediction.assessmentId, prediction.claimId)}
+                    >
+                      {blockchainLoading ? 'Broadcasting...' : '📝 Register Claim on Blockchain'}
+                    </button>
+                  )}
+                </div>
+
+                {/* Tamper Simulation Playground */}
+                <div className="bc-tamper-playground" style={{ marginTop: '20px' }}>
+                  <h3>Fraud Detection &amp; Tamper Simulation Playground</h3>
+                  <p>
+                    Test the tamper-evident smart contract by injecting artificial modifications into the damage report. Observe how even a minor alteration triggers an instant <strong>RED</strong> cryptographic alert.
+                  </p>
+                  <div className="bc-tamper-buttons">
+                    <button
+                      type="button"
+                      className="bc-btn danger-tamper"
+                      disabled={blockchainLoading}
+                      onClick={() => handleVerifyClaim(prediction.claimId, 'repair_cost_max', 150000)}
+                    >
+                      💥 Test Repair Cost Tampering (+₹1,50,000 Fraud Inflation)
+                    </button>
+                    <button
+                      type="button"
+                      className="bc-btn danger-tamper"
+                      disabled={blockchainLoading}
+                      onClick={() => handleVerifyClaim(prediction.claimId, 'overall_severity', 'severe')}
+                    >
+                      ⚠️ Test Severity Tampering (Altered to 'Severe')
+                    </button>
+                    <button
+                      type="button"
+                      className="bc-btn secondary"
+                      disabled={blockchainLoading}
+                      onClick={() => handleVerifyClaim(prediction.claimId)}
+                    >
+                      🔄 Restore &amp; Re-Verify Authentic Original
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="card" style={{ marginBottom: '22px', textAlign: 'center', padding: '30px' }}>
+                <p style={{ margin: 0, color: '#64748b' }}>
+                  No active vehicle damage assessment currently in memory. Upload a vehicle image in the <strong>Damage Inspection</strong> tab to generate a verifiable on-chain claim, or search an existing Claim ID below.
+                </p>
+              </div>
+            )}
+
+            {/* On-Chain Ledger Explorer */}
+            <div className="card">
+              <h3>On-Chain Claim Ledger Explorer</h3>
+              <p style={{ fontSize: '13px', color: '#64748b', marginTop: '2px', marginBottom: '14px' }}>
+                Query the Ethereum smart contract to verify any previously registered claim.
+              </p>
+              <div className="bc-search-wrap">
+                <input
+                  type="text"
+                  className="bc-search-input"
+                  placeholder="Enter Claim ID (e.g. CLM-2026-B47C19F1)..."
+                  value={searchClaimId}
+                  onChange={(e) => setSearchClaimId(e.target.value)}
+                />
+                <button
+                  type="button"
+                  className="bc-btn primary"
+                  disabled={searchClaimLoading || !searchClaimId.trim()}
+                  onClick={() => handleSearchClaim()}
+                >
+                  {searchClaimLoading ? 'Searching...' : '🔍 Query Blockchain'}
+                </button>
+              </div>
+
+              {searchedClaimData && (
+                <div style={{ marginTop: '14px' }}>
+                  {searchedClaimData.onChainRecord?.exists ? (
+                    <div className="bc-verdict-panel green">
+                      <div className="bc-verdict-header">
+                        <span className="bc-verdict-icon">✅</span>
+                        <div>
+                          <h2>Claim ID Found on Ethereum Ledger</h2>
+                          <p>Record registered and permanently stored on-chain.</p>
+                        </div>
+                      </div>
+                      <div className="bc-comparison-box">
+                        <div className="bc-hash-compare-row">
+                          <span>Claim ID:</span>
+                          <span className="bc-hash-val">{searchedClaimData.claimId}</span>
+                        </div>
+                        <div className="bc-hash-compare-row">
+                          <span>Stored SHA-256 Hash:</span>
+                          <span className="bc-hash-val">{searchedClaimData.onChainRecord.report_hash}</span>
+                        </div>
+                        <div className="bc-hash-compare-row">
+                          <span>Registered Wallet:</span>
+                          <span className="bc-hash-val">{searchedClaimData.onChainRecord.registered_by}</span>
+                        </div>
+                        <div className="bc-hash-compare-row">
+                          <span>Registration Time:</span>
+                          <span>{new Date(searchedClaimData.onChainRecord.timestamp * 1000).toLocaleString('en-IN')}</span>
+                        </div>
+                        {searchedClaimData.databaseRecord && (
+                          <div className="bc-hash-compare-row">
+                            <span>Vehicle Linked:</span>
+                            <span>{searchedClaimData.databaseRecord.vehicleMake} {searchedClaimData.databaseRecord.vehicleModel} ({searchedClaimData.databaseRecord.vehicleYear})</span>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="bc-verdict-panel yellow">
+                      <div className="bc-verdict-header">
+                        <span className="bc-verdict-icon">❓</span>
+                        <div>
+                          <h2>Claim ID Not Found</h2>
+                          <p>No on-chain record exists for '{searchedClaimData.claimId}'.</p>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Privacy & Architecture Compliance Notice */}
+            <div className="bc-privacy-box">
+              <h4>🛡️ Privacy &amp; Data Security Architecture Standards</h4>
+              <ul>
+                <li><strong>No PII on Chain:</strong> Personal identities, customer phone numbers, driver licenses, and policy numbers are NEVER written to the blockchain.</li>
+                <li><strong>No Images Stored on Chain:</strong> Heavy image files remain strictly within local secure storage; only cryptographic SHA-256 canonical fingerprints are recorded.</li>
+                <li><strong>RFC 8785 Canonical Hashing:</strong> Strict determinism ensures sorted JSON serialization, making verification 100% immune to whitespace or key-ordering variance.</li>
+                <li><strong>Tamper-Evident Auditing:</strong> Any post-assessment alteration of repair costs, damage severity, or localized detections immediately breaks mathematical hash equality.</li>
+              </ul>
             </div>
           </div>
         )}

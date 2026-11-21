@@ -2076,3 +2076,472 @@ h1 {
   color: #166534;
 }
 
+
+/* =========================================================
+   BLOCKCHAIN CLAIM VERIFICATION STYLES
+   ========================================================= */
+
+.blockchain-integrity-card {
+  margin-top: 18px;
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 12px;
+  padding: 18px 20px;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+  position: relative;
+  overflow: hidden;
+}
+
+.blockchain-integrity-card::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 4px;
+  height: 100%;
+  background: linear-gradient(180deg, #2563eb, #0891b2);
+}
+
+.bc-card-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  margin-bottom: 14px;
+  flex-wrap: wrap;
+}
+
+.bc-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.bc-icon-badge {
+  font-size: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 42px;
+  height: 42px;
+  background: #eff6ff;
+  border-radius: 10px;
+  border: 1px solid #bfdbfe;
+}
+
+.bc-title-wrap h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: #1e293b;
+}
+
+.bc-subtitle {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: #64748b;
+}
+
+.bc-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 20px;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.3px;
+  text-transform: uppercase;
+}
+
+.bc-status-pill.registered {
+  background: #dcfce7;
+  color: #15803d;
+  border: 1px solid #86efac;
+}
+
+.bc-status-pill.pending {
+  background: #fef3c7;
+  color: #b45309;
+  border: 1px solid #fde68a;
+}
+
+.bc-status-pill.tampered {
+  background: #fee2e2;
+  color: #b91c1c;
+  border: 1px solid #fca5a5;
+}
+
+.bc-pulse {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  display: inline-block;
+}
+
+.bc-status-pill.registered .bc-pulse {
+  background: #22c55e;
+  box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.7);
+  animation: bcPulseGreen 1.8s infinite;
+}
+
+.bc-status-pill.tampered .bc-pulse {
+  background: #ef4444;
+  box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.7);
+  animation: bcPulseRed 1.8s infinite;
+}
+
+@keyframes bcPulseGreen {
+  0% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.7); }
+  70% { transform: scale(1); box-shadow: 0 0 0 6px rgba(34, 197, 94, 0); }
+  100% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(34, 197, 94, 0); }
+}
+
+@keyframes bcPulseRed {
+  0% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(239, 68, 68, 0.7); }
+  70% { transform: scale(1); box-shadow: 0 0 0 6px rgba(239, 68, 68, 0); }
+  100% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(239, 68, 68, 0); }
+}
+
+.bc-meta-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 10px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  padding: 12px 14px;
+  font-size: 12px;
+}
+
+.bc-meta-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.bc-meta-label {
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  color: #64748b;
+  letter-spacing: 0.4px;
+}
+
+.bc-meta-value {
+  font-family: 'DM Mono', Consolas, monospace;
+  font-size: 12px;
+  color: #0f172a;
+  word-break: break-all;
+}
+
+.bc-meta-value.mono-hash {
+  font-size: 11px;
+  color: #1e40af;
+  background: #eff6ff;
+  padding: 2px 6px;
+  border-radius: 4px;
+  display: inline-block;
+  border: 1px solid #dbeafe;
+}
+
+.bc-button-row {
+  display: flex;
+  gap: 10px;
+  margin-top: 12px;
+  flex-wrap: wrap;
+}
+
+.bc-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 14px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  border: 1px solid transparent;
+}
+
+.bc-btn.primary {
+  background: #2563eb;
+  color: #ffffff;
+  border-color: #1d4ed8;
+}
+
+.bc-btn.primary:hover:not(:disabled) {
+  background: #1d4ed8;
+}
+
+.bc-btn.secondary {
+  background: #ffffff;
+  color: #334155;
+  border-color: #cbd5e1;
+}
+
+.bc-btn.secondary:hover:not(:disabled) {
+  background: #f1f5f9;
+  border-color: #94a3b8;
+}
+
+.bc-btn.danger-tamper {
+  background: #fef2f2;
+  color: #dc2626;
+  border-color: #fecaca;
+}
+
+.bc-btn.danger-tamper:hover:not(:disabled) {
+  background: #fee2e2;
+  border-color: #f87171;
+}
+
+.bc-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+/* Dedicated Blockchain Tab Styles */
+.blockchain-network-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  padding: 16px 22px;
+  margin-bottom: 22px;
+  box-shadow: 0 1px 4px rgba(0,0,0,0.03);
+  flex-wrap: wrap;
+  gap: 16px;
+}
+
+.bc-net-status {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.bc-net-indicator {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  display: inline-block;
+}
+
+.bc-net-indicator.online {
+  background: #22c55e;
+  box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.2);
+}
+
+.bc-net-indicator.offline {
+  background: #ef4444;
+  box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.2);
+}
+
+.bc-net-info strong {
+  display: block;
+  font-size: 14px;
+  color: #0f172a;
+}
+
+.bc-net-info span {
+  font-size: 12px;
+  color: #64748b;
+}
+
+.bc-net-details {
+  display: flex;
+  gap: 20px;
+  flex-wrap: wrap;
+}
+
+.bc-net-stat-item {
+  display: flex;
+  flex-direction: column;
+}
+
+.bc-net-stat-item span {
+  font-size: 11px;
+  color: #64748b;
+  text-transform: uppercase;
+  font-weight: 600;
+}
+
+.bc-net-stat-item strong {
+  font-size: 13px;
+  font-family: 'DM Mono', Consolas, monospace;
+  color: #1e293b;
+}
+
+/* Verdict Display Panels */
+.bc-verdict-panel {
+  border-radius: 12px;
+  padding: 20px 24px;
+  margin-bottom: 20px;
+  border: 1.5px solid;
+  transition: all 0.2s ease;
+}
+
+.bc-verdict-panel.green {
+  background: #f0fdf4;
+  border-color: #86efac;
+  color: #14532d;
+}
+
+.bc-verdict-panel.red {
+  background: #fef2f2;
+  border-color: #fca5a5;
+  color: #7f1d1d;
+}
+
+.bc-verdict-panel.yellow {
+  background: #fffbeb;
+  border-color: #fde68a;
+  color: #78350f;
+}
+
+.bc-verdict-panel.gray {
+  background: #f8fafc;
+  border-color: #cbd5e1;
+  color: #334155;
+}
+
+.bc-verdict-header {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 12px;
+}
+
+.bc-verdict-icon {
+  font-size: 28px;
+}
+
+.bc-verdict-header h2 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 800;
+}
+
+.bc-verdict-header p {
+  margin: 3px 0 0;
+  font-size: 13.5px;
+  opacity: 0.9;
+}
+
+.bc-comparison-box {
+  background: rgba(255, 255, 255, 0.7);
+  border-radius: 8px;
+  padding: 12px 16px;
+  border: 1px solid rgba(0, 0, 0, 0.08);
+  margin-top: 12px;
+  font-size: 12px;
+}
+
+.bc-hash-compare-row {
+  display: flex;
+  justify-content: space-between;
+  padding: 6px 0;
+  border-bottom: 1px dashed rgba(0, 0, 0, 0.08);
+  font-family: 'DM Mono', Consolas, monospace;
+}
+
+.bc-hash-compare-row:last-child {
+  border-bottom: none;
+}
+
+.bc-hash-compare-row span:first-child {
+  font-weight: 600;
+  color: #475569;
+}
+
+.bc-hash-val {
+  word-break: break-all;
+  font-weight: 700;
+}
+
+.bc-hash-val.match {
+  color: #16a34a;
+}
+
+.bc-hash-val.mismatch {
+  color: #dc2626;
+  text-decoration: underline;
+}
+
+/* Tamper Simulation Section */
+.bc-tamper-playground {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  padding: 20px;
+  margin-bottom: 22px;
+}
+
+.bc-tamper-playground h3 {
+  margin: 0 0 6px 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: #0f172a;
+}
+
+.bc-tamper-playground p {
+  margin: 0 0 14px 0;
+  font-size: 12.5px;
+  color: #64748b;
+}
+
+.bc-tamper-buttons {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+/* Privacy & Architecture Callout */
+.bc-privacy-box {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-left: 4px solid #0284c7;
+  border-radius: 8px;
+  padding: 14px 18px;
+  margin-top: 20px;
+  font-size: 12px;
+  color: #334155;
+}
+
+.bc-privacy-box h4 {
+  margin: 0 0 6px 0;
+  font-size: 13px;
+  font-weight: 700;
+  color: #0369a1;
+}
+
+.bc-privacy-box ul {
+  margin: 0;
+  padding-left: 18px;
+  line-height: 1.6;
+}
+
+/* Search Explorer */
+.bc-search-wrap {
+  display: flex;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+.bc-search-input {
+  flex: 1;
+  padding: 10px 14px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  font-size: 13px;
+  font-family: 'DM Mono', Consolas, monospace;
+}
+
+.bc-search-input:focus {
+  outline: none;
+  border-color: #2563eb;
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.15);
+}
