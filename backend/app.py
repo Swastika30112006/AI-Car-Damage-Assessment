@@ -242,7 +242,7 @@ class DAARouteRequest(BaseModel):
     garage_lon: float = Field(..., ge=-180.0, le=180.0)
     garage_name: str = Field("Destination Garage", example="Bavaria Motors Tata")
     city: str = Field("pune", example="pune")
-    algorithm: str = Field("astar", example="astar")  # "astar" or "dijkstra"
+    algorithm: str = Field("dijkstra", example="dijkstra")  # "dijkstra" optimal shortest path
 
 
 class DAACompareRequest(BaseModel):
@@ -938,23 +938,26 @@ def get_repair_centres(
         sort_by="distance",
     )
 
-    # Parse damage categories for DAA ranking
-    dt_list = [d.strip() for d in damage_types.split(",") if d.strip()] if damage_types else None
+    # Parse damage categories for ranking
+    dt_list = [d.strip() for d in damage_types.split(",") if d.strip()] if (damage_types and isinstance(damage_types, str)) else None
+    severity_val = severity if isinstance(severity, str) else None
+    rl_action_val = rl_action if isinstance(rl_action, str) else None
+
     req_keywords, primary_need = infer_required_specializations(
         damage_types=dt_list,
-        overall_severity=severity,
-        rl_recommended_action=rl_action,
+        overall_severity=severity_val,
+        rl_recommended_action=rl_action_val,
     )
 
-    # Apply DAA Multi-Criteria Ranking Algorithm
+    # Apply Multi-Criteria Ranking Algorithm
     ranked_centres = rank_garages(
         garages=centres,
         user_lat=query_lat,
         user_lon=query_lon,
         damage_types=dt_list,
-        overall_severity=severity,
-        vehicle_make=vehicle_make,
-        rl_recommended_action=rl_action,
+        overall_severity=severity_val,
+        vehicle_make=vehicle_make if isinstance(vehicle_make, str) else None,
+        rl_recommended_action=rl_action_val,
     )
 
     # Enrich with Social Media Analytics (SMA) sentiment & reputation
@@ -1325,9 +1328,10 @@ def get_road_network_graph(city: str = Query("pune"), request: Request = None):
     return daa_svc.get_road_network(city=city)
 
 
+@app.post("/api/garages/route")
 @app.post("/api/daa/route")
 def calculate_route(req: DAARouteRequest, request: Request = None):
-    """Computes shortest path from user to destination garage using Dijkstra or A*."""
+    """Computes shortest path from user to destination garage using Dijkstra's algorithm."""
     daa_svc: DAAService = getattr(request.app.state, "daa_service", None) if request and hasattr(request, "app") else None
     if not daa_svc:
         daa_svc = get_daa_service()

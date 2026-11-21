@@ -78,10 +78,10 @@ class DAAService:
         destination_id: str,
         destination_name: str,
         city: str = "pune",
-        algorithm: str = "astar",
+        algorithm: str = "dijkstra",
     ) -> Dict[str, Any]:
         """
-        Computes the shortest road route using Dijkstra's or A* on the spatial road graph.
+        Computes the shortest road route using Dijkstra's algorithm on the spatial road graph.
         """
         base_graph = get_city_network(city)
         routing_graph = base_graph.clone()
@@ -109,17 +109,19 @@ class DAAService:
                 node_type="garage",
             )
 
-        algo_key = algorithm.lower().strip()
-        if "dijkstra" in algo_key:
-            route_result = dijkstra_shortest_path(routing_graph, origin_node_id, dest_node_id)
-        else:
-            route_result = astar_shortest_path(routing_graph, origin_node_id, dest_node_id)
+        # Execute Dijkstra's single-source shortest path algorithm
+        route_result = dijkstra_shortest_path(routing_graph, origin_node_id, dest_node_id)
 
-        # Calculate straight-line Haversine distance for comparison
+        # Calculate straight-line Haversine distance to distinguish from road distance
         straight_line_km = haversine_distance_km(user_lat, user_lon, destination_lat, destination_lon)
+        road_km = route_result.get("totalDistanceKm", 0.0)
+
+        route_result["roadDistanceKm"] = road_km
         route_result["straightLineDistanceKm"] = straight_line_km
-        route_result["roadDetourFactor"] = round(route_result.get("totalDistanceKm", 0.0) / max(0.1, straight_line_km), 2)
+        route_result["roadDetourFactor"] = round(road_km / max(0.1, straight_line_km), 2)
         route_result["destinationName"] = destination_name
+        route_result["isSimulatedRoadNetwork"] = True
+        route_result["routeDataSource"] = "Topological road network model (calibrated with real WGS-84 intersection coordinates)"
 
         return route_result
 

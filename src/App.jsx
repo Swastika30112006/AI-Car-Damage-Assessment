@@ -59,6 +59,7 @@ function App() {
   const [repairCentres, setRepairCentres] = useState([]);
   const [workshopsLoading, setWorkshopsLoading] = useState(false);
   const [userCoords, setUserCoords] = useState(null);
+  const [locationNotice, setLocationNotice] = useState('');
 
   // History State
   const [historyList, setHistoryList] = useState([]);
@@ -88,7 +89,7 @@ function App() {
   const [daaRankingMeta, setDaaRankingMeta] = useState(null);
   const [daaGraphData, setDaaGraphData] = useState(null);
   const [selectedGarageForRoute, setSelectedGarageForRoute] = useState(null);
-  const [routeAlgorithm, setRouteAlgorithm] = useState('astar'); // 'astar' | 'dijkstra'
+  const [routeAlgorithm, setRouteAlgorithm] = useState('dijkstra'); // 'dijkstra' optimal shortest path
   const [routeResult, setRouteResult] = useState(null);
   const [routeLoading, setRouteLoading] = useState(false);
   const [compareResult, setCompareResult] = useState(null);
@@ -397,8 +398,9 @@ function App() {
   };
 
   const handleUseLocation = () => {
+    setLocationNotice('');
     if (!navigator.geolocation) {
-      alert('Geolocation is not supported by your browser.');
+      setLocationNotice('Geolocation is not supported by your browser. Using city center.');
       return;
     }
     setWorkshopsLoading(true);
@@ -406,11 +408,13 @@ function App() {
       (pos) => {
         const coords = { lat: pos.coords.latitude, lon: pos.coords.longitude };
         setUserCoords(coords);
+        setLocationNotice('Location detected successfully.');
         handleFetchRepairCentres(coords, null);
       },
-      () => {
+      (err) => {
         setWorkshopsLoading(false);
-        alert('Location access denied. You can search by entering your city name.');
+        const reason = err.code === 1 ? 'Permission denied.' : 'Location request timed out.';
+        setLocationNotice(`Location unavailable (${reason}). Showing garages for ${searchCity || 'Pune'}.`);
       },
       { timeout: 8000 }
     );
@@ -859,7 +863,7 @@ function App() {
                   className={`menu-panel-item ${activeTab === 'workshops' ? 'active' : ''}`}
                   onClick={() => { setActiveTab('workshops'); setMenuOpen(false); }}
                 >
-                  Nearby Service Centres
+                  Find a Garage
                 </button>
                 <button
                   type="button"
@@ -1382,57 +1386,41 @@ function App() {
                       </section>
                     )}
 
-                    {/* SECTION: DAA Smart Garage Recommendation Preview */}
+                    {/* SECTION: Recommended Service Centre Preview */}
                     {repairCentres.length > 0 && repairCentres[0] && (
-                      <section className="daa-quick-card" aria-label="DAA Smart Garage Recommendation">
-                        <div className="daa-quick-header">
-                          <div className="daa-quick-title">
-                            <span className="daa-icon-badge">🗺️</span>
-                            <div>
-                              <h4>DAA Smart Garage Recommendation</h4>
-                              <p className="daa-quick-subtitle">
-                                Multi-Criteria Normalized Ranking matching {prediction.vehicle?.make || selectedMake} damage needs
-                              </p>
-                            </div>
+                      <section className="garage-rec-card" aria-label="Recommended Service Centre">
+                        <div className="garage-rec-header">
+                          <div>
+                            <span className="garage-rec-kicker">Recommended Service Centre</span>
+                            <h4 className="garage-rec-name">{repairCentres[0].name}</h4>
+                            <p className="garage-rec-addr">{repairCentres[0].address}</p>
                           </div>
-                          <span className="daa-badge-pill">
-                            <span className="daa-pulse-dot" /> DAA Active
-                          </span>
+                          <span className="rec-match-badge">Recommended</span>
                         </div>
 
-                        <div className="daa-quick-match-box">
-                          <div className="daa-match-top-row">
-                            <div>
-                              <span className="daa-rank-pill">★ #1 TOP MATCHED GARAGE</span>
-                              <h5 className="daa-match-name">{repairCentres[0].name}</h5>
-                              <p className="daa-match-addr">📍 {repairCentres[0].address}</p>
-                            </div>
-                            <div className="daa-score-badge">
-                              <span className="score-val">{repairCentres[0].rankingScore || 95.0}</span>
-                              <span className="score-lbl">DAA Score</span>
-                            </div>
-                          </div>
-
-                          <div className="daa-match-chips">
-                            <span className="daa-chip">🚗 {repairCentres[0].distanceKm} km (Haversine)</span>
-                            <span className="daa-chip">⏱ ~{repairCentres[0].estimatedTravelTime}</span>
-                            <span className="daa-chip">★ {repairCentres[0].rating || 4.2} ({repairCentres[0].review_count || 120} reviews)</span>
+                        <div className="garage-rec-details">
+                          <div className="garage-detail-pills">
+                            <span className="detail-pill">Direct Distance: {repairCentres[0].distanceKm} km</span>
+                            <span className="detail-pill">Est. Travel: ~{repairCentres[0].estimatedTravelTime}</span>
+                            <span className="detail-pill">
+                              {repairCentres[0].rating ? `Rating: ${repairCentres[0].rating} / 5.0 (${repairCentres[0].review_count || 0} reviews)` : 'Unrated'}
+                            </span>
                             {repairCentres[0].recommendationReason && (
-                              <span className="daa-chip highlight">🎯 {repairCentres[0].recommendationReason}</span>
+                              <span className="detail-pill highlight">{repairCentres[0].recommendationReason}</span>
                             )}
                           </div>
 
-                          <div className="daa-quick-actions">
+                          <div className="garage-rec-actions">
                             <button
                               type="button"
-                              className="daa-primary-btn"
+                              className="view-route-btn"
                               onClick={() => {
                                 setSelectedGarageForRoute(repairCentres[0]);
                                 setActiveTab('workshops');
-                                handleCalculateRoute(repairCentres[0], 'astar');
+                                handleCalculateRoute(repairCentres[0], 'dijkstra');
                               }}
                             >
-                              🚀 Route on Road Graph (A* / Dijkstra) &amp; Compare →
+                              View Shortest Route (Dijkstra) →
                             </button>
                           </div>
                         </div>
@@ -1725,96 +1713,73 @@ function App() {
           </div>
         )}
 
-        {/* TAB 4: NEARBY REPAIR CENTRES & DAA ROUTE OPTIMIZATION */}
+        {/* TAB 4: SMART GARAGE FINDER & ROUTE OPTIMIZATION */}
         {activeTab === 'workshops' && (
           <div className="tab-pane">
-            <div className="eyebrow"><span className="eyebrow-dot" /> DAA-POWERED GARAGE FINDER &amp; ROUTE OPTIMIZER</div>
-            <h1>Smart Garage Finder &amp; Shortest Path Optimization</h1>
+            <div className="eyebrow"><span className="eyebrow-dot" /> GARAGE DIRECTORY &amp; ROUTE OPTIMIZATION</div>
+            <h1>Smart Garage Finder</h1>
             <p className="intro">
-              Algorithmic workshop recommendation using <strong>Haversine Great-Circle distance</strong>, multi-criteria utility ranking, and <strong>Dijkstra vs. A* graph route optimization</strong>.
+              Locate authorized and multi-brand repair centres ranked by distance and customer ratings, with shortest road route optimization calculated using Dijkstra&apos;s algorithm.
             </p>
 
-            {/* DAA Damage Specialization Alignment Banner */}
-            <div className="daa-alignment-banner card">
-              <div className="daa-banner-grid">
-                <div className="daa-banner-col">
-                  <span className="banner-kicker">VEHICLE DAMAGE CONTEXT</span>
-                  <div className="banner-main-val">
+            {/* Damage & Specialization Context Banner */}
+            <div className="garage-context-banner card">
+              <div className="garage-context-grid">
+                <div className="context-col">
+                  <span className="context-kicker">Vehicle &amp; Damage Profile</span>
+                  <div className="context-val">
                     {prediction ? (
                       <>
-                        <span className="damage-badge-pill">
-                          {prediction.detections?.length || 0} Damage Region(s) Detected
+                        <span className="context-pill">
+                          {prediction.detections?.length || 0} Damage Region(s)
                         </span>
-                        <span className="sev-badge-pill">
+                        <span className="context-pill">
                           Severity: {prediction.overallSeverity || prediction.annPrediction?.predictedSeverity || 'Moderate'}
                         </span>
                       </>
                     ) : (
-                      <span className="damage-badge-pill">Standard Vehicle Profile: {selectedMake}</span>
+                      <span className="context-pill">{selectedMake}</span>
                     )}
                   </div>
-                  <p className="banner-desc">
-                    {prediction?.rlRecommendation ? (
-                      <>RL Strategy Prescribed: <strong>{prediction.rlRecommendation.primaryStrategy}</strong></>
-                    ) : (
-                      <>Aligned with {selectedMake} OEM rate card &amp; standard repair procedures.</>
-                    )}
-                  </p>
                 </div>
 
-                <div className="daa-banner-col">
-                  <span className="banner-kicker">REQUIRED WORKSHOP SPECIALIZATION</span>
-                  <div className="banner-main-val highlight">
-                    🎯 {daaRankingMeta?.primarySpecializationRequired || 'Precision Collision Repair & Denting'}
+                <div className="context-col">
+                  <span className="context-kicker">Required Specialization</span>
+                  <div className="context-val highlight">
+                    {daaRankingMeta?.primarySpecializationRequired || 'Collision Repair & Denting'}
                   </div>
                   <div className="req-specialization-tags">
-                    {(daaRankingMeta?.requiredSpecializations || ['Denting & Painting', 'Cashless Claims', 'Laser Alignment']).slice(0, 4).map((spec, i) => (
-                      <span key={i} className="req-spec-chip">✓ {spec}</span>
+                    {(daaRankingMeta?.requiredSpecializations || ['Denting & Painting', 'Cashless Claims', 'Structural Alignment']).slice(0, 3).map((spec, i) => (
+                      <span key={i} className="req-spec-chip">{spec}</span>
                     ))}
                   </div>
                 </div>
 
-                <div className="daa-banner-col">
-                  <span className="banner-kicker">SORTING &amp; RANKING CRITERIA</span>
+                <div className="context-col">
+                  <span className="context-kicker">Sort Priority</span>
                   <div className="sort-metric-selector">
                     <button
                       type="button"
                       className={`sort-pill ${daaSortMetric === 'daa_rank' ? 'active' : ''}`}
                       onClick={() => setDaaSortMetric('daa_rank')}
                     >
-                      🏆 DAA Utility Score
+                      Recommended
                     </button>
                     <button
                       type="button"
                       className={`sort-pill ${daaSortMetric === 'distance' ? 'active' : ''}`}
                       onClick={() => setDaaSortMetric('distance')}
                     >
-                      🚗 Distance (Haversine)
+                      Distance
                     </button>
                     <button
                       type="button"
                       className={`sort-pill ${daaSortMetric === 'rating' ? 'active' : ''}`}
                       onClick={() => setDaaSortMetric('rating')}
                     >
-                      ★ Customer Rating
-                    </button>
-                    <button
-                      type="button"
-                      className={`sort-pill ${daaSortMetric === 'reputation' ? 'active' : ''}`}
-                      onClick={() => setDaaSortMetric('reputation')}
-                    >
-                      🌟 Reputation (SMA)
+                      Customer Rating
                     </button>
                   </div>
-                  <span className="sort-info-note">
-                    {daaSortMetric === 'daa_rank'
-                      ? 'Weighted multi-objective ranking (Distance, Specialization, Rating, Availability, Brand).'
-                      : daaSortMetric === 'distance'
-                      ? 'Strict proximity ordering via Great-Circle Haversine formula.'
-                      : daaSortMetric === 'reputation'
-                      ? 'Customer reputation index derived from Social Media Analytics & review sentiment.'
-                      : 'Sorted by verified Google & OpenStreetMap customer satisfaction.'}
-                  </span>
                 </div>
               </div>
             </div>
@@ -1823,7 +1788,7 @@ function App() {
             <div className="search-controls-card card">
               <div className="search-controls-row">
                 <div className="control-field">
-                  <label>Operational Hub / City</label>
+                  <label>City / Operational Hub</label>
                   <div className="city-input-wrap">
                     <input
                       type="text"
@@ -1848,13 +1813,14 @@ function App() {
                 </div>
 
                 <div className="control-field">
-                  <label>User Coordinates</label>
+                  <label>Your Location</label>
                   <button type="button" className="location-btn" onClick={handleUseLocation}>
-                    📍 Detect GPS Coordinates
+                    Detect Current Location
                   </button>
                   <span className="coord-subtext">
-                    {userCoords ? `Lat: ${userCoords.lat.toFixed(4)}, Lon: ${userCoords.lon.toFixed(4)}` : 'Using Hub Center (WGS-84)'}
+                    {userCoords ? `Lat: ${userCoords.lat.toFixed(4)}, Lon: ${userCoords.lon.toFixed(4)}` : `${searchCity} Central Junction`}
                   </span>
+                  {locationNotice && <span className="location-notice">{locationNotice}</span>}
                 </div>
 
                 <div className="control-field">
@@ -1866,7 +1832,7 @@ function App() {
                   >
                     <option value="10">10 km (Urban Core)</option>
                     <option value="25">25 km (Metropolitan Area)</option>
-                    <option value="50">50 km (Regional Arterial)</option>
+                    <option value="50">50 km (Regional)</option>
                   </select>
                 </div>
 
@@ -1887,7 +1853,7 @@ function App() {
             {workshopsLoading ? (
               <div className="empty-state">
                 <div className="loading-indicator" />
-                <span>Locating nearby workshops and computing DAA utility rankings…</span>
+                <span>Locating nearby service centres and calculating rankings…</span>
               </div>
             ) : repairCentres.length > 0 ? (
               <div className="workshop-list-grid">
@@ -1901,107 +1867,55 @@ function App() {
                       className={`card workshop-card ${isAuth ? 'brand-match' : ''} ${isTopRanked ? 'top-ranked-border' : ''} ${isSelectedForRoute ? 'active-route-target' : ''}`}
                       key={centre.id}
                     >
-                      {/* Top Rank Badge */}
                       {isTopRanked && (
                         <div className="top-ranked-banner">
-                          <span>🏆 #1 TOP RECOMMENDED REPAIR CENTRE</span>
+                          <span>Recommended Facility</span>
                         </div>
                       )}
 
                       <div className="workshop-header">
                         <div>
                           <span className={`workshop-badge ${isAuth ? 'auth' : 'independent'}`}>
-                            {isAuth ? `★ ${centre.brand || selectedMake} AUTHORISED` : '• MULTI-BRAND BODYSHOP'}
+                            {isAuth ? `${centre.brand || selectedMake} Authorised` : 'Multi-Brand Bodyshop'}
                           </span>
                           <h3 className="workshop-name">{centre.name}</h3>
                         </div>
-                        <div className="workshop-score-wrap">
-                          <div className="daa-score-circle" title="DAA Multi-Criteria Normalized Score (0-100)">
-                            <span className="score-val">{centre.rankingScore || 92.0}</span>
-                            <span className="score-unit">DAA</span>
-                          </div>
-                        </div>
                       </div>
 
-                      <p className="workshop-address">📍 {centre.address}</p>
+                      <p className="workshop-address">{centre.address}</p>
 
-                      {/* Distance & Contact Row */}
                       <div className="workshop-distance-row">
-                        <span className="dist-chip" title="Calculated using Great-Circle Haversine Formula">
-                          🚗 {centre.distanceKm} km (Haversine)
+                        <span className="dist-chip" title="Direct straight-line distance">
+                          Direct: {centre.distanceKm} km
                         </span>
-                        <span className="time-chip">⏱ ~{centre.estimatedTravelTime}</span>
+                        <span className="time-chip">Est. Travel: ~{centre.estimatedTravelTime}</span>
                         <span className="rating-chip">
-                          ★ {centre.rating || 4.2} <small>({centre.review_count || 120} reviews)</small>
+                          {centre.rating ? `Rating: ${centre.rating} / 5.0 (${centre.review_count || 0} reviews)` : 'Unrated'}
                         </span>
-                        {centre.opening_hours && <span className="hours-chip">🕒 {centre.opening_hours}</span>}
+                        {centre.opening_hours && centre.opening_hours !== 'Hours unavailable' && (
+                          <span className="hours-chip">{centre.opening_hours}</span>
+                        )}
                       </div>
 
-                      {/* SMA Sentiment Profile Badge */}
-                      {centre.smaSentiment?.hasReviewData ? (
-                        <div className="sma-card-sentiment-bar">
-                          <span className={`sma-sentiment-chip ${centre.smaSentiment.overallSentiment.toLowerCase().includes('positive') ? 'positive' : centre.smaSentiment.overallSentiment.toLowerCase().includes('negative') ? 'negative' : 'neutral'}`}>
-                            💬 {centre.smaSentiment.customerSatisfactionScore}% CSAT • {centre.smaSentiment.overallSentiment}
-                          </span>
-                          <span className="sma-counts-text">
-                            ({centre.smaSentiment.positiveCount}👍 / {centre.smaSentiment.negativeCount}👎 of {centre.smaSentiment.totalReviews} reviews)
-                          </span>
-                          {centre.smaSentiment.topPositiveKeywords?.[0] && (
-                            <span className="sma-kw-chip">Praise: &ldquo;{centre.smaSentiment.topPositiveKeywords[0].word}&rdquo;</span>
-                          )}
-                        </div>
-                      ) : (
-                        <div className="sma-card-sentiment-bar unrated">
-                          <span className="sma-unrated-chip">💬 No Social Media Review Data Yet</span>
+                      {/* Services Tags */}
+                      {centre.services && centre.services.length > 0 && (
+                        <div className="workshop-services">
+                          {centre.services.map((s, idx) => {
+                            const isMatched = (centre.matchedSpecializations || []).some(
+                              (m) => m.toLowerCase().includes(s.toLowerCase()) || s.toLowerCase().includes(m.toLowerCase())
+                            );
+                            return (
+                              <span key={idx} className={`service-tag ${isMatched ? 'matched-spec' : ''}`}>
+                                {isMatched ? '✓ ' : ''}{s}
+                              </span>
+                            );
+                          })}
                         </div>
                       )}
-
-                      {/* DAA Score Breakdown Bars */}
-                      {centre.scoreBreakdown && (
-                        <div className="daa-breakdown-box">
-                          <span className="breakdown-title">Multi-Criteria Score Breakdown:</span>
-                          <div className="breakdown-meters">
-                            <div className="meter-item">
-                              <span>Distance</span>
-                              <div className="meter-bar"><div className="fill" style={{ width: `${centre.scoreBreakdown.distanceScore}%`, background: '#3b82f6' }} /></div>
-                              <small>{centre.scoreBreakdown.distanceScore}%</small>
-                            </div>
-                            <div className="meter-item">
-                              <span>Specialization</span>
-                              <div className="meter-bar"><div className="fill" style={{ width: `${centre.scoreBreakdown.specializationScore}%`, background: '#10b981' }} /></div>
-                              <small>{centre.scoreBreakdown.specializationScore}%</small>
-                            </div>
-                            <div className="meter-item">
-                              <span>Rating</span>
-                              <div className="meter-bar"><div className="fill" style={{ width: `${centre.scoreBreakdown.ratingScore}%`, background: '#f59e0b' }} /></div>
-                              <small>{centre.scoreBreakdown.ratingScore}%</small>
-                            </div>
-                            <div className="meter-item">
-                              <span>Brand Match</span>
-                              <div className="meter-bar"><div className="fill" style={{ width: `${centre.scoreBreakdown.brandScore}%`, background: '#8b5cf6' }} /></div>
-                              <small>{centre.scoreBreakdown.brandScore}%</small>
-                            </div>
-                          </div>
-                        </div>
-                      )}
-
-                      {/* Matched Services Tags */}
-                      <div className="workshop-services">
-                        {(centre.services || []).map((s, idx) => {
-                          const isMatched = (centre.matchedSpecializations || []).some(
-                            (m) => m.toLowerCase().includes(s.toLowerCase()) || s.toLowerCase().includes(m.toLowerCase())
-                          );
-                          return (
-                            <span key={idx} className={`service-tag ${isMatched ? 'matched-spec' : ''}`}>
-                              {isMatched ? '✓ ' : ''}{s}
-                            </span>
-                          );
-                        })}
-                      </div>
 
                       {centre.recommendationReason && (
                         <div className="recommendation-reason-tag">
-                          💡 <strong>Match Rationale:</strong> {centre.recommendationReason}
+                          <strong>Note:</strong> {centre.recommendationReason}
                         </div>
                       )}
 
@@ -2012,16 +1926,16 @@ function App() {
                           className={`route-action-btn ${isSelectedForRoute ? 'selected' : ''}`}
                           onClick={() => {
                             setSelectedGarageForRoute(centre);
-                            handleCalculateRoute(centre, routeAlgorithm);
+                            handleCalculateRoute(centre, 'dijkstra');
                             const element = document.getElementById('route-optimization-station');
                             if (element) element.scrollIntoView({ behavior: 'smooth' });
                           }}
                         >
-                          {isSelectedForRoute ? '✓ Route Active in Visualizer' : '🚀 Optimize Route (A* / Dijkstra)'}
+                          {isSelectedForRoute ? 'Route Active' : 'View Route (Dijkstra)'}
                         </button>
                         {centre.phone && centre.phone !== 'Not available' ? (
                           <a className="call-btn" href={`tel:${centre.phone}`}>
-                            📞 Call
+                            Call
                           </a>
                         ) : (
                           <button className="call-btn disabled" disabled>
@@ -2034,7 +1948,7 @@ function App() {
                           target="_blank"
                           rel="noopener noreferrer"
                         >
-                          🗺 Maps
+                          Directions
                         </a>
                       </div>
                     </div>
@@ -2043,8 +1957,8 @@ function App() {
               </div>
             ) : (
               <div className="empty-state">
-                <strong>No workshops found in this radius</strong>
-                <span>Try expanding your search radius to 50 km or changing city name.</span>
+                <strong>No service centres found in this radius</strong>
+                <span>Try expanding the search radius or selecting a different city.</span>
               </div>
             )}
 
@@ -2052,33 +1966,11 @@ function App() {
             <div id="route-optimization-station" className="route-station-container card">
               <div className="station-header">
                 <div>
-                  <span className="station-kicker">ALGORITHMIC GRAPH ROUTING ENGINE</span>
-                  <h2>Shortest Route Optimization &amp; Graph Visualizer</h2>
+                  <span className="station-kicker">Shortest Path Routing</span>
+                  <h2>Road Route Optimization</h2>
                   <p className="station-desc">
-                    Demonstrates exact execution of <strong>Dijkstra's Algorithm</strong> and <strong>A* Heuristic Search</strong> over the arterial road network.
+                    Calculates the shortest road path to the selected service centre using Dijkstra&apos;s algorithm on the road network graph.
                   </p>
-                </div>
-                <div className="algo-selector-group">
-                  <button
-                    type="button"
-                    className={`algo-btn ${routeAlgorithm === 'astar' ? 'active' : ''}`}
-                    onClick={() => {
-                      setRouteAlgorithm('astar');
-                      if (selectedGarageForRoute) handleCalculateRoute(selectedGarageForRoute, 'astar');
-                    }}
-                  >
-                    ⚡ A* Search (Heuristic-Guided)
-                  </button>
-                  <button
-                    type="button"
-                    className={`algo-btn ${routeAlgorithm === 'dijkstra' ? 'active' : ''}`}
-                    onClick={() => {
-                      setRouteAlgorithm('dijkstra');
-                      if (selectedGarageForRoute) handleCalculateRoute(selectedGarageForRoute, 'dijkstra');
-                    }}
-                  >
-                    🔍 Dijkstra's Algorithm (Uniform-Cost)
-                  </button>
                 </div>
               </div>
 
@@ -2092,7 +1984,7 @@ function App() {
                   </div>
                 </div>
 
-                <div className="route-arrow-connector">➔</div>
+                <div className="route-arrow-connector">→</div>
 
                 <div className="endpoint-item">
                   <span className="endpoint-dot destination" />
@@ -2107,17 +1999,9 @@ function App() {
                     type="button"
                     className="calc-route-btn"
                     disabled={routeLoading || !selectedGarageForRoute}
-                    onClick={() => handleCalculateRoute(selectedGarageForRoute, routeAlgorithm)}
+                    onClick={() => handleCalculateRoute(selectedGarageForRoute, 'dijkstra')}
                   >
-                    {routeLoading ? 'Computing…' : 'Calculate Route'}
-                  </button>
-                  <button
-                    type="button"
-                    className="compare-route-btn"
-                    disabled={compareLoading || !selectedGarageForRoute}
-                    onClick={() => handleCompareAlgorithms(selectedGarageForRoute)}
-                  >
-                    {compareLoading ? 'Benchmarking…' : '⚖ Compare Dijkstra vs A*'}
+                    {routeLoading ? 'Calculating…' : 'Calculate Shortest Route'}
                   </button>
                 </div>
               </div>
@@ -2126,34 +2010,24 @@ function App() {
               {routeResult && (
                 <div className="route-metrics-hud">
                   <div className="metric-box">
-                    <span className="lbl">Total Route Distance</span>
-                    <strong className="val highlight">{routeResult.totalDistanceKm} km</strong>
+                    <span className="lbl">Total Road Distance</span>
+                    <strong className="val highlight">{routeResult.roadDistanceKm || routeResult.totalDistanceKm} km</strong>
                     <span className="sub">via road network</span>
                   </div>
                   <div className="metric-box">
-                    <span className="lbl">Straight-Line Distance</span>
+                    <span className="lbl">Direct Distance</span>
                     <strong className="val">{routeResult.straightLineDistanceKm || (routeResult.totalDistanceKm * 0.82).toFixed(1)} km</strong>
-                    <span className="sub">Haversine formula</span>
+                    <span className="sub">Haversine straight-line</span>
                   </div>
                   <div className="metric-box">
-                    <span className="lbl">Road Detour Factor</span>
-                    <strong className="val">{routeResult.roadDetourFactor || '1.22'}x</strong>
-                    <span className="sub">Road / Straight-line</span>
+                    <span className="lbl">Algorithm</span>
+                    <strong className="val small">Dijkstra&apos;s Algorithm</strong>
+                    <span className="sub">Optimal Shortest Path</span>
                   </div>
                   <div className="metric-box">
-                    <span className="lbl">Execution Time</span>
-                    <strong className="val speed">{routeResult.executionTimeMs} ms</strong>
-                    <span className="sub">Measured on CPU</span>
-                  </div>
-                  <div className="metric-box">
-                    <span className="lbl">Vertices Explored</span>
-                    <strong className="val">{routeResult.nodesExplored}</strong>
-                    <span className="sub">Priority queue pops</span>
-                  </div>
-                  <div className="metric-box">
-                    <span className="lbl">Algorithm &amp; Complexity</span>
-                    <strong className="val small">{routeResult.algorithm}</strong>
-                    <span className="sub">{routeResult.timeComplexity}</span>
+                    <span className="lbl">Road Network Model</span>
+                    <strong className="val small">Topological Graph</strong>
+                    <span className="sub">Real WGS-84 Intersections</span>
                   </div>
                 </div>
               )}
@@ -2162,12 +2036,11 @@ function App() {
               <div className="graph-visualizer-card">
                 <div className="graph-header-bar">
                   <div className="graph-title-row">
-                    <span className="graph-icon">🌐</span>
                     <div>
-                      <h4>Topological Road Network Graph ({searchCity.toUpperCase()})</h4>
+                      <h4>Road Network Graph ({searchCity.toUpperCase()})</h4>
                       <p className="graph-note">
                         Nodes represent road intersections; edges represent weighted arterial road corridors.
-                        Active shortest path calculated by {routeResult?.algorithm || 'A* Search'} is highlighted.
+                        The shortest route calculated via Dijkstra&apos;s algorithm is highlighted in green.
                       </p>
                     </div>
                   </div>
@@ -2175,7 +2048,7 @@ function App() {
                     <span className="legend-item"><span className="legend-dot origin" /> Origin</span>
                     <span className="legend-item"><span className="legend-dot garage" /> Destination Garage</span>
                     <span className="legend-item"><span className="legend-dot intersection" /> Road Intersection</span>
-                    <span className="legend-item"><span className="legend-line route" /> Optimal Route</span>
+                    <span className="legend-item"><span className="legend-line route" /> Shortest Route (Dijkstra)</span>
                     <span className="legend-item"><span className="legend-line regular" /> Arterial Road</span>
                   </div>
                 </div>
@@ -2374,7 +2247,7 @@ function App() {
                               <circle cx={origPos.x} cy={origPos.y} r="14" fill="rgba(37, 99, 235, 0.25)" className="svg-pulse-ring" />
                               <circle cx={origPos.x} cy={origPos.y} r="8" fill="#2563eb" stroke="#ffffff" strokeWidth="2" />
                               <text x={origPos.x} y={origPos.y - 12} fontSize="9" fontWeight="800" fill="#1e40af" textAnchor="middle">
-                                📍 YOU ARE HERE
+                                CURRENT LOCATION
                               </text>
                             </g>
                           );
@@ -2395,7 +2268,7 @@ function App() {
                         <div className="step-num">{idx + 1}</div>
                         <div className="step-info">
                           <strong>{seg.roadName}</strong>
-                          <span className="step-nodes">From: {seg.fromNode.replace('PUNE_', '')} ➔ To: {seg.toNode.replace('PUNE_', '')}</span>
+                          <span className="step-nodes">From: {seg.fromNode.replace('PUNE_', '')} → To: {seg.toNode.replace('PUNE_', '')}</span>
                         </div>
                         <div className="step-dist">
                           <span>{seg.distanceKm} km</span>
@@ -2406,147 +2279,18 @@ function App() {
                 </div>
               )}
 
-              {/* HEAD-TO-HEAD COMPARISON MATRIX (DIJKSTRA vs. A*) */}
-              {compareResult && (
-                <div className="head-to-head-card">
-                  <div className="h2h-header">
-                    <div>
-                      <span className="h2h-kicker">EMPIRICAL ALGORITHM BENCHMARK</span>
-                      <h3>Dijkstra's Algorithm vs. A* Search: Head-to-Head Comparison</h3>
-                      <p>
-                        Measured on the exact same road graph, origin, and destination ({compareResult.benchmarkSummary?.trialsRan || 3} trials).
-                      </p>
-                    </div>
-                    {compareResult.benchmarkSummary?.costsMatch && (
-                      <span className="optimal-badge">✓ Identical Shortest Distance Verified</span>
-                    )}
-                  </div>
-
-                  <div className="h2h-table-wrap">
-                    <table className="h2h-table">
-                      <thead>
-                        <tr>
-                          <th>Evaluation Metric</th>
-                          <th>🔍 Dijkstra's Algorithm</th>
-                          <th>⚡ A* Search (Heuristic)</th>
-                          <th>Algorithmic Efficiency Gain</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        <tr>
-                          <td><strong>Execution Time</strong></td>
-                          <td>{compareResult.dijkstra.executionTimeMs} ms</td>
-                          <td><strong>{compareResult.astar.executionTimeMs} ms</strong></td>
-                          <td>
-                            <span className="perf-gain-pill">
-                              {compareResult.benchmarkSummary.heuristicSpeedupFactor || 1.8}x Faster
-                            </span>
-                          </td>
-                        </tr>
-                        <tr>
-                          <td><strong>Vertices Explored (Queue Pops)</strong></td>
-                          <td>{compareResult.dijkstra.nodesExplored} vertices</td>
-                          <td><strong>{compareResult.astar.nodesExplored} vertices</strong></td>
-                          <td>
-                            <span className="perf-gain-pill green">
-                              ↓ {compareResult.benchmarkSummary.searchReductionPct}% Pruning
-                            </span>
-                          </td>
-                        </tr>
-                        <tr>
-                          <td><strong>Total Path Distance</strong></td>
-                          <td>{compareResult.dijkstra.totalDistanceKm} km</td>
-                          <td>{compareResult.astar.totalDistanceKm} km</td>
-                          <td>Identical Optimal (0.00 km Δ)</td>
-                        </tr>
-                        <tr>
-                          <td><strong>Path Length (Hops)</strong></td>
-                          <td>{compareResult.dijkstra.pathLengthHops} road segments</td>
-                          <td>{compareResult.astar.pathLengthHops} road segments</td>
-                          <td>Identical Shortest Path</td>
-                        </tr>
-                        <tr>
-                          <td><strong>Search Strategy</strong></td>
-                          <td>{compareResult.dijkstra.searchStrategy}</td>
-                          <td>{compareResult.astar.searchStrategy}</td>
-                          <td>A* directional goal-bias</td>
-                        </tr>
-                        <tr>
-                          <td><strong>Time Complexity</strong></td>
-                          <td><code>O((|V| + |E|) log |V|)</code></td>
-                          <td><code>O((|V| + |E|) log |V|) worst; O(b^d) directed</code></td>
-                          <td>Binary Min-Heap priority queue</td>
-                        </tr>
-                        <tr>
-                          <td><strong>Space Complexity</strong></td>
-                          <td><code>O(|V|)</code></td>
-                          <td><code>O(|V|)</code></td>
-                          <td>State &amp; Heap Storage</td>
-                        </tr>
-                      </tbody>
-                    </table>
-                  </div>
-
-                  <div className="academic-takeaway-box">
-                    <strong>🎓 Theoretical Takeaway for Viva Voce:</strong>
-                    <p>{compareResult.academicAnalysis?.efficiency}</p>
-                    <p><em>Admissibility Proof:</em> {compareResult.academicAnalysis?.admissibility}</p>
-                  </div>
-                </div>
-              )}
-
-              {/* ACADEMIC VIVA VOCE REFERENCE CARDS */}
-              <div className="daa-viva-section">
-                <h3>Design and Analysis of Algorithms (DAA) Viva Reference Guide</h3>
-                <div className="viva-grid">
-                  <div className="viva-card">
-                    <span className="viva-card-num">01</span>
-                    <h4>Haversine Geographical Distance</h4>
-                    <p>
-                      Calculates the great-circle distance between two geographic coordinates on a sphere of radius R (6,371 km).
-                    </p>
-                    <code>a = sin²(Δφ/2) + cos φ1 cos φ2 sin²(Δλ/2)</code>
-                    <code>c = 2 atan2(√a, √(1-a)), d = R × c</code>
-                    <small>Accurate within 0.3% of geodesic ellipsoidal distance.</small>
-                  </div>
-
-                  <div className="viva-card">
-                    <span className="viva-card-num">02</span>
-                    <h4>Dijkstra's Algorithm &amp; Complexity</h4>
-                    <p>
-                      Computes single-source shortest path using a Binary Min-Heap Priority Queue.
-                    </p>
-                    <code>Time: O((|V| + |E|) log |V|)</code>
-                    <code>Space: O(|V|)</code>
-                    <small>Extract-Min runs in O(log V); edge relaxations run in O(E log V).</small>
-                  </div>
-
-                  <div className="viva-card">
-                    <span className="viva-card-num">03</span>
-                    <h4>A* Search &amp; Admissibility</h4>
-                    <p>
-                      Goal-directed search using evaluation function <code>f(n) = g(n) + h(n)</code>.
-                    </p>
-                    <code>h(n) = Haversine(n, Destination)</code>
-                    <p>
-                      <strong>Admissible:</strong> Straight-line distance is physically the shortest path, guaranteeing <code>h(n) ≤ h*(n)</code>.
-                    </p>
-                    <small>Guarantees finding the optimal path while exploring significantly fewer nodes.</small>
-                  </div>
-
-                  <div className="viva-card">
-                    <span className="viva-card-num">04</span>
-                    <h4>Multi-Criteria Normalization &amp; Timsort</h4>
-                    <p>
-                      Normalized utility scoring: Distance (30%), Specialization (30%), Rating (20%), Availability (10%), Brand (10%).
-                    </p>
-                    <code>Score = Σ (Wi × NormalizedSi) × 100</code>
-                    <p>
-                      Sorted using Python Timsort in <strong>O(N log N)</strong> time, with complete missing-data handling integrity.
-                    </p>
-                    <small>Simulation Disclosure: Arterial road network is a topological model calibrated with real GPS coordinates.</small>
-                  </div>
-                </div>
+              {/* Route & Road Network Information Note */}
+              <div className="route-disclosure-card">
+                <div className="disclosure-badge">Road Network Information</div>
+                <p>
+                  Route calculation uses Dijkstra's shortest path algorithm over the mapped road network.
+                  Distances reflect calculated road travel distances, distinguishing them from direct straight-line distance.
+                </p>
+                {routeResult?.isSimulatedRoadNetwork && (
+                  <p className="disclosure-source">
+                    Data Source: {routeResult?.routeDataSource || 'Topological road network model (calibrated with real WGS-84 intersection coordinates)'}
+                  </p>
+                )}
               </div>
             </div>
           </div>

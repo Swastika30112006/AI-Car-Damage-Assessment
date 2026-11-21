@@ -215,25 +215,34 @@ def rank_garages(
         # --- A. Distance Score (Linear Proximity Decay in [0.0, 1.0]) ---
         s_dist = max(0.0, min(1.0, 1.0 - (dist / dist_norm_bound)))
 
-        # --- B. Rating Score ---
-        # Handle missing ratings without inventing fake scores
+        # --- B. Rating Score (Do not invent ratings) ---
         rating_val = item.get("rating")
         has_real_rating = rating_val is not None and isinstance(rating_val, (int, float)) and rating_val > 0
         if has_real_rating:
-            # 5-star normalized
             s_rating = max(0.0, min(1.0, rating_val / 5.0))
+            item["hasRealRating"] = True
+            item["ratingDisplay"] = f"{rating_val:.1f}"
         else:
-            # Safe neutral prior for unrated local workshops
-            s_rating = 0.60
-            item["isRatingEstimated"] = True
+            # Unrated garages receive a neutral unrated score, explicitly marked
+            s_rating = 0.50
+            item["rating"] = None
+            item["hasRealRating"] = False
+            item["ratingDisplay"] = "Unrated"
 
-        # --- C. Specialization Score ---
-        services = item.get("services", [])
-        s_spec, matched_services = calculate_specialization_score(services, req_keywords)
+        # --- C. Specialization Score (Do not invent services) ---
+        services = item.get("services") or []
+        has_services = bool(services)
+        item["hasSpecializationData"] = has_services
+        if has_services:
+            s_spec, matched_services = calculate_specialization_score(services, req_keywords)
+        else:
+            s_spec = 0.20
+            matched_services = []
 
         # --- D. Availability Score ---
-        hours_str = str(item.get("opening_hours", "")).lower()
-        has_real_hours = bool(hours_str and hours_str != "not available")
+        hours_str = str(item.get("opening_hours") or "").lower()
+        has_real_hours = bool(hours_str and hours_str not in ["not available", "none", ""])
+        item["hasHoursData"] = has_real_hours
         if "24/7" in hours_str:
             s_avail = 1.0
         elif "mon-sun" in hours_str:
@@ -243,9 +252,8 @@ def rank_garages(
         elif has_real_hours:
             s_avail = 0.70
         else:
-            # Safe default
-            s_avail = 0.65
-            item["isAvailabilityEstimated"] = True
+            s_avail = 0.50
+            item["opening_hours"] = "Hours unavailable"
 
         # --- E. Brand Authorization Match Score ---
         brand_name = str(item.get("brand", "")).lower()
@@ -274,16 +282,16 @@ def rank_garages(
             + (weights["brand_match"] * s_brand)
         ) * 100.0
 
-        # Rationalized recommendation tag
+        # Rationalized recommendation tag (professional, no emojis)
         reasons = []
         if is_brand_match:
-            reasons.append(f"Official {vehicle_make} Center")
+            reasons.append(f"Official {vehicle_make} Centre")
         if matched_services:
-            reasons.append(f"Specializes in {matched_services[0]}")
+            reasons.append(f"Specialized: {matched_services[0]}")
         if dist <= min_dist + 2.0:
-            reasons.append("Proximity Advantage")
+            reasons.append("Closest Proximity")
         if has_real_rating and rating_val >= 4.4:
-            reasons.append(f"Top-Rated ({rating_val}★)")
+            reasons.append(f"Rated {rating_val:.1f}/5.0")
 
         item["rankingScore"] = round(composite_score, 1)
         item["scoreBreakdown"] = {
@@ -295,7 +303,7 @@ def rank_garages(
         }
         item["matchedSpecializations"] = matched_services
         item["primaryRequiredSpecialization"] = primary_need
-        item["recommendationReason"] = " • ".join(reasons) if reasons else "General Bodyshop"
+        item["recommendationReason"] = " • ".join(reasons) if reasons else "Multi-brand Collision Repair"
 
         scored_garages.append(item)
 
@@ -306,5 +314,6 @@ def rank_garages(
     for idx, g in enumerate(scored_garages):
         g["rank"] = idx + 1
         g["isTopRecommended"] = (idx == 0)
+        g["isRecommended"] = (idx == 0)
 
     return scored_garages
