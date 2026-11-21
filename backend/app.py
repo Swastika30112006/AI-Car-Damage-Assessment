@@ -200,7 +200,8 @@ class BlockchainRegisterRequest(BaseModel):
 
 
 class BlockchainVerifyRequest(BaseModel):
-    claimId: str = Field(..., example="CLM-2026-A1B2C3D4")
+    claimId: Optional[str] = Field(None, example="CLM-2026-A1B2C3D4")
+    reportId: Optional[str] = Field(None, example="CLM-2026-A1B2C3D4")
     report: Optional[Dict[str, Any]] = Field(None)
     assessmentId: Optional[str] = Field(None)
     tamperField: Optional[str] = Field(None, description="Optional field to mutate for demonstrating tamper detection")
@@ -1113,38 +1114,44 @@ def register_claim_on_blockchain(req: BlockchainRegisterRequest, request: Reques
 
 
 @app.post("/api/blockchain/verify")
+@app.post("/api/reports/verify")
 def verify_claim_report(req: BlockchainVerifyRequest, request: Request):
     """
-    Cryptographically verifies a damage assessment report against the on-chain smart contract.
-    Supports optional tamperField/tamperValue injection to test and demonstrate tamper detection.
+    Cryptographically verifies an insurance damage assessment report against the on-chain smart contract.
+    Returns professional status: 'Report Verified', 'Report Integrity Check Failed', or 'Report Not Found'.
     """
     verifier: Optional[ClaimVerifier] = getattr(request.app.state, "claim_verifier", None)
     if not verifier:
         verifier = ClaimVerifier()
 
+    claim_id = req.reportId or req.claimId or ""
     report_data = dict(req.report) if req.report else {}
-    claim_id = req.claimId
+    db_rec = None
 
-    # If report not provided, look up from DB by claim_id or assessment_id
+    # If report not provided in request body, look up from DB by claim_id or assessment_id
     if not report_data:
-        db_rec = None
         if req.assessmentId:
             db_rec = get_assessment_by_id(req.assessmentId)
         if not db_rec and claim_id:
             db_rec = get_assessment_by_claim_id(claim_id)
 
         if db_rec:
+            # Resolve actual overall severity from stored detections
+            detections = db_rec.get("detections", [])
+            sevs = [str(d.get("severity") or "").lower() for d in detections if isinstance(d, dict)]
+            overall_sev = "severe" if "severe" in sevs else ("moderate" if "moderate" in sevs else "minor")
+
             report_data = {
                 "claim_id": claim_id,
                 "vehicle_make": db_rec.get("vehicleMake") or "",
                 "vehicle_model": db_rec.get("vehicleModel") or "",
                 "vehicle_year": db_rec.get("vehicleYear"),
                 "vehicle_variant": db_rec.get("vehicleVariant") or "",
-                "overall_severity": "moderate",
-                "total_detections": db_rec.get("totalDetections", 0),
-                "damage_instances": db_rec.get("detections", []),
-                "repair_cost_min": db_rec.get("repairCostRange", [0, 0])[0],
-                "repair_cost_max": db_rec.get("repairCostRange", [0, 0])[1],
+                "overall_severity": overall_sev,
+                "total_detections": db_rec.get("totalDetections", len(detections)),
+                "damage_instances": detections,
+                "repair_cost_min": db_rec.get("repairCostRange", [0, 0])[0] if db_rec.get("repairCostRange") else 0,
+                "repair_cost_max": db_rec.get("repairCostRange", [0, 0])[1] if db_rec.get("repairCostRange") else 0,
                 "currency": "INR",
                 "assessment_timestamp": db_rec.get("createdAt"),
             }
@@ -1155,7 +1162,42 @@ def verify_claim_report(req: BlockchainVerifyRequest, request: Request):
         report_data[req.tamperField] = req.tamperValue
 
     result = verifier.verify_assessment(claim_id, report_data)
+
+    # Standardize professional user-facing status messages
+    status_code = result.get("status")
+    if status_code == "VERIFIED_MATCH":
+        status_label = "Report Verified"
+        reg_status = "Registered on Ledger"
+    elif status_code == "TAMPER_DETECTED":
+        status_label = "Report Integrity Check Failed"
+        reg_status = "Hash Mismatch (Tampered)"
+    elif status_code == "CLAIM_NOT_FOUND":
+        status_label = "Report Not Found"
+        reg_status = "Unregistered"
+    elif status_code == "CONNECTION_ERROR":
+        status_label = "Service Unavailable"
+        reg_status = "Connection Offline"
+    else:
+        status_label = "Report Not Found"
+        reg_status = "Unknown"
+
+    result["statusLabel"] = status_label
+    result["reportId"] = claim_id
+    result["registrationStatus"] = reg_status
+
+    if db_rec:
+        result["vehicle"] = f"{db_rec.get('vehicleMake') or ''} {db_rec.get('vehicleModel') or ''}".strip()
+        result["repairCostRange"] = db_rec.get("repairCostRange")
+        result["createdAt"] = db_rec.get("createdAt")
+
     return result
+
+
+@app.get("/api/reports/verify/{report_id}")
+def verify_report_by_id_get(report_id: str, request: Request, tamper_field: Optional[str] = None, tamper_val: Optional[str] = None):
+    """Clean GET endpoint to verify an insurance report by its report ID."""
+    req = BlockchainVerifyRequest(reportId=report_id, tamperField=tamper_field, tamperValue=tamper_val)
+    return verify_claim_report(req, request)
 
 
 @app.get("/api/blockchain/claim/{claim_id}")
