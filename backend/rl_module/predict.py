@@ -48,13 +48,21 @@ def predict_detection_repair_strategy(
         or "Moderate"
     )
 
-    # 3. Extract Damaged Part
-    part = (
-        detection.get("component")
-        or detection.get("component_name")
-        or detection.get("componentCategory")
-        or "panel"
-    )
+    # 3. Extract Damaged Part safely
+    comp_obj = detection.get("component")
+    if isinstance(comp_obj, dict):
+        part = comp_obj.get("component_id") or comp_obj.get("name") or comp_obj.get("category") or "panel"
+    elif isinstance(comp_obj, str):
+        part = comp_obj
+    else:
+        part = (
+            detection.get("component_name")
+            or detection.get("component_id")
+            or detection.get("componentCategory")
+            or "panel"
+        )
+    if not isinstance(part, str):
+        part = str(part)
 
     # 4. Extract Vehicle Category & Pricing Tiers
     v_cat = "suv"

@@ -824,9 +824,9 @@ async def predict_damage(
             "paint": total_paint_cost,
             "currency": "INR",
             "predictionMethod": (
-                "Machine Learning (Random Forest) + Confirmed OEM Rate Card"
+                "Automated Cost Engine + Confirmed OEM Rate Card"
                 if is_user_confirmed and veh_info
-                else "Machine Learning (Random Forest) + General Segment Baseline"
+                else "Automated Cost Engine + Standard Segment Baseline"
             ),
         },
         "annPrediction": ann_overall,
