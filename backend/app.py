@@ -1166,11 +1166,11 @@ def verify_claim_report(req: BlockchainVerifyRequest, request: Request):
     # Standardize professional user-facing status messages
     status_code = result.get("status")
     if status_code == "VERIFIED_MATCH":
-        status_label = "Report Verified"
-        reg_status = "Registered on Ledger"
+        status_label = "Verified"
+        reg_status = "Unmodified & Authentic"
     elif status_code == "TAMPER_DETECTED":
-        status_label = "Report Integrity Check Failed"
-        reg_status = "Hash Mismatch (Tampered)"
+        status_label = "Verification Failed"
+        reg_status = "Modified (Integrity Check Failed)"
     elif status_code == "CLAIM_NOT_FOUND":
         status_label = "Report Not Found"
         reg_status = "Unregistered"

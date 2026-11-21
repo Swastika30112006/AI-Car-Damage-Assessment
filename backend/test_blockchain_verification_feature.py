@@ -146,6 +146,39 @@ class TestSecureInsuranceReportVerification(unittest.TestCase):
             self.assertNotIn(key, canonical, f"Forbidden privacy key '{key}' found in canonical report!")
         print(f"\n[PASS] 7. Privacy compliance verified: zero PII or private policy data recorded.")
 
+    def test_08_api_status_labels(self):
+        """8. Verify standardized user-facing labels: 'Verified', 'Verification Failed', 'Report Not Found'"""
+        from backend.app import app, verify_claim_report, BlockchainVerifyRequest
+        from starlette.requests import Request
+
+        req_obj = Request({'type': 'http', 'app': app})
+        app.state.blockchain_service = self.service
+        app.state.claim_verifier = self.verifier
+
+        conn = self.service.check_connection()
+        if not conn.get("connected"):
+            # When node is offline, service gracefully returns Service Unavailable
+            unreg_req = BlockchainVerifyRequest(claimId="CLM-NONEXISTENT-000")
+            res_unreg = verify_claim_report(unreg_req, req_obj)
+            self.assertEqual(res_unreg.get("statusLabel"), "Service Unavailable")
+        else:
+            # Test A: Unregistered report -> "Report Not Found"
+            unreg_req = BlockchainVerifyRequest(claimId="CLM-NONEXISTENT-000")
+            res_unreg = verify_claim_report(unreg_req, req_obj)
+            self.assertEqual(res_unreg.get("statusLabel"), "Report Not Found")
+
+            # Test B: Authentic registered report -> "Verified"
+            ok_req = BlockchainVerifyRequest(claimId=self.claim_id, report=self.sample_report)
+            res_ok = verify_claim_report(ok_req, req_obj)
+            self.assertEqual(res_ok.get("statusLabel"), "Verified")
+
+            # Test C: Tampered report -> "Verification Failed"
+            tamper_req = BlockchainVerifyRequest(claimId=self.claim_id, report=self.sample_report, tamperField="repair_cost_max", tamperValue=999999)
+            res_tamper = verify_claim_report(tamper_req, req_obj)
+            self.assertEqual(res_tamper.get("statusLabel"), "Verification Failed")
+
+        print(f"\n[PASS] 8. API standardized status labels ('Verified', 'Verification Failed', 'Report Not Found') verified.")
+
 
 if __name__ == "__main__":
     unittest.main()

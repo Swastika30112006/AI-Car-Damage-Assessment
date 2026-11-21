@@ -558,7 +558,10 @@ function App() {
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) {
-        throw new Error(data.detail || 'The photo could not be analyzed.');
+        if (response.status === 502 || response.status === 504 || response.status === 503) {
+          throw new Error('Backend server is offline or unreachable (http://127.0.0.1:8000). Please start the backend server.');
+        }
+        throw new Error(data.detail || 'The photo could not be analyzed. Please check that the backend server is running.');
       }
       if (thisRequest === requestId.current) {
         setPrediction(data);
@@ -574,7 +577,12 @@ function App() {
       }
     } catch (requestError) {
       if (thisRequest === requestId.current) {
-        setError(requestError.message || 'Could not connect to the assessment backend.');
+        const msg = requestError?.message || '';
+        if (msg.includes('Failed to fetch') || msg.includes('NetworkError')) {
+          setError('Cannot connect to the assessment backend (http://127.0.0.1:8000). Please make sure the Python backend is running.');
+        } else {
+          setError(msg || 'Could not connect to the assessment backend.');
+        }
       }
     } finally {
       if (thisRequest === requestId.current) setLoading(false);
@@ -785,14 +793,14 @@ function App() {
         </nav>
 
         <div className="topbar-actions">
-          <div className="secure-note" title={blockchainStatus?.connected ? `Connected to ${blockchainStatus.network}` : 'Local Ledger Standby'}>
+          <div className="secure-note" title="Secure Session">
             <span className="lock" aria-hidden="true">
               <svg viewBox="0 0 16 16" fill="none">
                 <rect x="3" y="7" width="10" height="7" rx="1.5" stroke="currentColor" strokeWidth="1.4" />
                 <path d="M5.5 7V5a2.5 2.5 0 015 0v2" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
               </svg>
             </span>
-            <span>{blockchainStatus?.connected ? 'Ledger Active' : 'Encrypted Session'}</span>
+            <span>Secure System</span>
           </div>
 
           {/* Three-line Hamburger Menu Button */}
@@ -3280,7 +3288,7 @@ GoMechanic Bodyshop,Delayed delivery by 4 days bumper misaligned,2,Social`}
                       <tr>
                         <th>Date</th>
                         <th>Vehicle</th>
-                        <th>Claim ID / Blockchain</th>
+                        <th>Report ID</th>
                         <th>File</th>
                         <th>Damages</th>
                         <th>Repair Estimate</th>
@@ -3299,7 +3307,7 @@ GoMechanic Bodyshop,Delayed delivery by 4 days bumper misaligned,2,Social`}
                                 <span className="bc-meta-value" style={{ fontSize: '11px' }}><strong>{item.claimId}</strong></span>
                                 <div>
                                   <span className={`bc-status-pill ${item.blockchainStatus === 'REGISTERED_ON_CHAIN' ? 'registered' : 'pending'}`} style={{ fontSize: '9.5px', padding: '1px 5px' }}>
-                                    {item.blockchainStatus === 'REGISTERED_ON_CHAIN' ? 'Verified on Chain' : 'Ready'}
+                                    {item.blockchainStatus === 'REGISTERED_ON_CHAIN' ? 'Registered' : 'Pending'}
                                   </span>
                                 </div>
                               </div>
@@ -3335,10 +3343,10 @@ GoMechanic Bodyshop,Delayed delivery by 4 days bumper misaligned,2,Social`}
         {/* TAB: SECURE REPORT VERIFICATION */}
         {activeTab === 'verification' && (
           <div className="tab-pane">
-            <div className="eyebrow"><span className="eyebrow-dot" /> INSURANCE RECORD VERIFICATION</div>
-            <h1>Secure Report Verification</h1>
+            <div className="eyebrow"><span className="eyebrow-dot" /> REPORT VERIFICATION</div>
+            <h1>Report Verification</h1>
             <p className="intro">
-              Verify the authenticity and integrity of vehicle damage assessment reports against the tamper-evident ledger.
+              Verify the authenticity and integrity of vehicle damage assessment reports.
             </p>
 
             <div className="card report-verify-container">
@@ -3370,6 +3378,35 @@ GoMechanic Bodyshop,Delayed delivery by 4 days bumper misaligned,2,Social`}
                   </div>
                 </div>
 
+                <div className="verify-upload-row">
+                  <span className="verify-upload-label">Or upload report file (.json):</span>
+                  <input
+                    type="file"
+                    accept=".json"
+                    className="verify-file-input"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (!file) return;
+                      const reader = new FileReader();
+                      reader.onload = (event) => {
+                        try {
+                          const parsed = JSON.parse(event.target.result);
+                          const reportId = parsed.claim_id || parsed.claimId || parsed.reportId || parsed.id;
+                          if (reportId) {
+                            setVerifyReportIdInput(reportId);
+                            handleVerifyClaim(reportId);
+                          } else {
+                            setError('No Report ID found in the uploaded file.');
+                          }
+                        } catch {
+                          setError('Invalid report JSON file.');
+                        }
+                      };
+                      reader.readAsText(file);
+                    }}
+                  />
+                </div>
+
                 {prediction?.claimId && verifyReportIdInput !== prediction.claimId && (
                   <div className="verify-quick-fill">
                     <span>Current Assessment:</span>
@@ -3387,7 +3424,7 @@ GoMechanic Bodyshop,Delayed delivery by 4 days bumper misaligned,2,Social`}
                 )}
               </form>
 
-              {/* Verification Outcome */}
+              {/* Clear Verification Result */}
               {verificationResult && (
                 <div className={`verification-verdict-card ${
                   verificationResult.status === 'VERIFIED_MATCH' || verificationResult.is_valid
@@ -3401,40 +3438,27 @@ GoMechanic Bodyshop,Delayed delivery by 4 days bumper misaligned,2,Social`}
                       <span className="verdict-dot" />
                       <h2>
                         {verificationResult.status === 'VERIFIED_MATCH' || verificationResult.is_valid
-                          ? 'Report Verified'
+                          ? 'Verified'
                           : verificationResult.status === 'TAMPER_DETECTED'
-                          ? 'Report Integrity Check Failed'
-                          : verificationResult.status === 'CLAIM_NOT_FOUND'
-                          ? 'Report Not Found'
-                          : (verificationResult.statusLabel || 'Report Not Found')}
+                          ? 'Verification Failed'
+                          : 'Report Not Found'}
                       </h2>
                     </div>
-                    {verificationResult.registrationStatus && (
-                      <span className="verdict-reg-badge">
-                        {verificationResult.registrationStatus}
-                      </span>
-                    )}
                   </div>
 
                   <p className="verdict-description">
                     {verificationResult.status === 'VERIFIED_MATCH' || verificationResult.is_valid
-                      ? 'The assessment report is authentic and has not been altered since initial registration.'
+                      ? 'The assessment report is authentic and has not been modified.'
                       : verificationResult.status === 'TAMPER_DETECTED'
-                      ? 'The assessment data does not match the originally registered cryptographic record. One or more values have been modified.'
-                      : verificationResult.status === 'CLAIM_NOT_FOUND'
-                      ? `No assessment report was found with identifier "${verificationResult.reportId || verifyReportIdInput}".`
-                      : verificationResult.message}
+                      ? 'The assessment report has been modified. Report integrity verification failed.'
+                      : `No assessment report was found with identifier "${verificationResult.reportId || verifyReportIdInput}".`}
                   </p>
 
                   {(verificationResult.is_valid || verificationResult.status === 'VERIFIED_MATCH' || verificationResult.status === 'TAMPER_DETECTED') && (
                     <div className="verdict-meta-table">
                       <div className="verdict-meta-item">
-                        <span className="meta-kicker">Report Identifier</span>
+                        <span className="meta-kicker">Report ID</span>
                         <strong className="meta-value">{verificationResult.reportId || verificationResult.claim_id}</strong>
-                      </div>
-                      <div className="verdict-meta-item">
-                        <span className="meta-kicker">Ledger Registration</span>
-                        <strong className="meta-value">{verificationResult.registrationStatus || (verificationResult.is_valid ? 'Registered on Ledger' : 'Integrity Check Failed')}</strong>
                       </div>
                       {verificationResult.vehicle && (
                         <div className="verdict-meta-item">
@@ -3450,20 +3474,14 @@ GoMechanic Bodyshop,Delayed delivery by 4 days bumper misaligned,2,Social`}
                       )}
                       {verificationResult.timestamp && (
                         <div className="verdict-meta-item">
-                          <span className="meta-kicker">Registration Timestamp</span>
+                          <span className="meta-kicker">Registration Date</span>
                           <strong className="meta-value">{new Date(verificationResult.timestamp * 1000).toLocaleString('en-IN')}</strong>
-                        </div>
-                      )}
-                      {verificationResult.stored_hash && (
-                        <div className="verdict-meta-item full-width">
-                          <span className="meta-kicker">Registered SHA-256 Hash</span>
-                          <code className="meta-code">{verificationResult.stored_hash}</code>
                         </div>
                       )}
                     </div>
                   )}
 
-                  {/* Integrity Test Actions */}
+                  {/* Integrity Test Demonstration */}
                   <div className="verdict-test-actions">
                     <span className="test-actions-title">Integrity Verification Test:</span>
                     <button
@@ -3472,7 +3490,7 @@ GoMechanic Bodyshop,Delayed delivery by 4 days bumper misaligned,2,Social`}
                       disabled={blockchainLoading || !verifyReportIdInput.trim()}
                       onClick={() => handleVerifyClaim(verifyReportIdInput.trim(), 'repair_cost_max', 999999)}
                     >
-                      Test Modified Report (Simulate Tampering)
+                      Simulate Modified Report
                     </button>
                     <button
                       type="button"
@@ -3480,7 +3498,7 @@ GoMechanic Bodyshop,Delayed delivery by 4 days bumper misaligned,2,Social`}
                       disabled={blockchainLoading || !verifyReportIdInput.trim()}
                       onClick={() => handleVerifyClaim(verifyReportIdInput.trim())}
                     >
-                      Verify Authentic Unchanged Report
+                      Verify Original Report
                     </button>
                   </div>
                 </div>
