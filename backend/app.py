@@ -42,6 +42,9 @@ from backend.ann_module.train import run_training_pipeline
 from backend.rl_module.predict import get_rl_agent, predict_detection_repair_strategy, predict_overall_repair_strategy
 from backend.rl_module.agent import RepairRecommendationAgent
 from backend.rl_module.train import train_q_learning_agent
+from backend.daa_module.service import DAAService, get_daa_service
+from backend.daa_module.garage_ranking import infer_required_specializations, rank_garages
+from backend.daa_module.haversine import haversine_distance_km
 
 import sys
 from datetime import datetime
@@ -107,6 +110,7 @@ async def lifespan(app: FastAPI):
     app.state.vehicle_recognizer = VehicleRecognitionEngine()
     app.state.ann_predictor = get_ann_predictor()
     app.state.rl_agent = get_rl_agent()
+    app.state.daa_service = get_daa_service()
     app.state.engine_type = "cv_fallback"
 
     # Initialize Blockchain Claim Verification
@@ -225,6 +229,28 @@ class RLRecommendRequest(BaseModel):
     part: str = Field("door", example="door")
     vehicle_category: Optional[str] = Field("suv", example="suv")
     vehicle_key: Optional[str] = Field(None, example="tata_nexon")
+
+
+class DAARouteRequest(BaseModel):
+    user_lat: float = Field(..., ge=-90.0, le=90.0)
+    user_lon: float = Field(..., ge=-180.0, le=180.0)
+    garage_id: str = Field(..., example="tata_pune_baner")
+    garage_lat: float = Field(..., ge=-90.0, le=90.0)
+    garage_lon: float = Field(..., ge=-180.0, le=180.0)
+    garage_name: str = Field("Destination Garage", example="Bavaria Motors Tata")
+    city: str = Field("pune", example="pune")
+    algorithm: str = Field("astar", example="astar")  # "astar" or "dijkstra"
+
+
+class DAACompareRequest(BaseModel):
+    user_lat: float = Field(..., ge=-90.0, le=90.0)
+    user_lon: float = Field(..., ge=-180.0, le=180.0)
+    garage_id: str = Field(..., example="tata_pune_baner")
+    garage_lat: float = Field(..., ge=-90.0, le=90.0)
+    garage_lon: float = Field(..., ge=-180.0, le=180.0)
+    garage_name: str = Field("Destination Garage", example="Bavaria Motors Tata")
+    city: str = Field("pune", example="pune")
+    trials: int = Field(3, ge=1, le=20)
 
 
 # ---------------------------------------------------------
@@ -634,6 +660,25 @@ async def predict_damage(
 
     rl_overall = predict_overall_repair_strategy(processed_detections, veh_info, ann_overall)
 
+    # 5b. DAA Smart Garage Specialization Inference
+    damage_types_list = [d.get("class", "dent") for d in processed_detections if d.get("class")]
+    req_specializations, primary_repair_need = infer_required_specializations(
+        damage_types=damage_types_list,
+        overall_severity=overall_sev,
+        rl_recommended_action=rl_overall.get("recommendedAction") if rl_overall else None,
+    )
+    daa_specialization_summary = {
+        "primarySpecializationRequired": primary_repair_need,
+        "requiredCapabilities": req_specializations,
+        "damageTypesDetected": damage_types_list,
+        "overallSeverity": overall_sev,
+        "rankingMethod": "DAA Multi-Criteria Utility Scoring (Normalized)",
+        "supportedAlgorithms": [
+            "Dijkstra's Shortest Path (O((V+E) log V))",
+            "A* Goal-Directed Heuristic Search (Haversine Admissible)",
+        ],
+    }
+
     # 6. Overall Insurance Calculation & Anomaly Checks
     veh_age = max(0, 2026 - (vehicle_year or 2023))
 
@@ -767,6 +812,7 @@ async def predict_damage(
         },
         "annPrediction": ann_overall,
         "rlRecommendation": rl_overall,
+        "daaRepairSpecialization": daa_specialization_summary,
         "insuranceClaim": overall_insurance,
         "anomalyFlags": anomaly_flags,
         "annotatedImage": b64_image,
@@ -841,9 +887,12 @@ def get_repair_centres(
     vehicle_make: Optional[str] = Query(None),
     radius_km: float = Query(25.0),
     authorised_only: bool = Query(False),
-    sort_by: str = Query("distance"),
+    sort_by: str = Query("daa_rank"),  # "daa_rank", "distance", "rating"
+    damage_types: Optional[str] = Query(None),
+    severity: Optional[str] = Query(None),
+    rl_action: Optional[str] = Query(None),
 ):
-    """Finds nearby repair centres with verified contact info and vehicle brand prioritization."""
+    """Finds nearby repair centres with verified contact info, DAA multi-criteria ranking, and vehicle brand prioritization."""
     query_lat = lat
     query_lon = lon
     resolved_location_name = city or "Current Location"
@@ -865,8 +914,33 @@ def get_repair_centres(
         vehicle_make=vehicle_make,
         radius_km=radius_km,
         filter_authorised_only=authorised_only,
-        sort_by=sort_by,
+        sort_by="distance",
     )
+
+    # Parse damage categories for DAA ranking
+    dt_list = [d.strip() for d in damage_types.split(",") if d.strip()] if damage_types else None
+    req_keywords, primary_need = infer_required_specializations(
+        damage_types=dt_list,
+        overall_severity=severity,
+        rl_recommended_action=rl_action,
+    )
+
+    # Apply DAA Multi-Criteria Ranking Algorithm
+    ranked_centres = rank_garages(
+        garages=centres,
+        user_lat=query_lat,
+        user_lon=query_lon,
+        damage_types=dt_list,
+        overall_severity=severity,
+        vehicle_make=vehicle_make,
+        rl_recommended_action=rl_action,
+    )
+
+    if sort_by == "distance":
+        ranked_centres.sort(key=lambda x: x.get("distanceKm", 999.0))
+    elif sort_by == "rating":
+        ranked_centres.sort(key=lambda x: (x.get("rating") or 0.0), reverse=True)
+    # default "daa_rank" is already sorted descending by rankingScore
 
     return {
         "searchedLocation": {
@@ -875,9 +949,15 @@ def get_repair_centres(
             "lon": query_lon,
             "radiusKm": radius_km,
         },
-        "totalFound": len(centres),
+        "totalFound": len(ranked_centres),
         "vehicleBrandPrioritized": vehicle_make,
-        "repairCentres": centres,
+        "daaRankingMeta": {
+            "applied": True,
+            "primarySpecializationRequired": primary_need,
+            "requiredSpecializations": req_keywords,
+            "sortingMetric": sort_by,
+        },
+        "repairCentres": ranked_centres,
     }
 
 
@@ -1120,4 +1200,92 @@ def trigger_rl_training(
     if request and hasattr(request.app.state, "rl_agent"):
         request.app.state.rl_agent = RepairRecommendationAgent()
     return metrics
+
+
+# ---------------------------------------------------------
+# Design and Analysis of Algorithms (DAA) Graph Routing Endpoints
+# ---------------------------------------------------------
+
+@app.get("/api/daa/status")
+def get_daa_system_status(request: Request = None):
+    """Returns metadata about DAA algorithms, road networks, and complexity specifications."""
+    return {
+        "status": "operational",
+        "algorithms": {
+            "haversine": {
+                "name": "Haversine Formula",
+                "purpose": "Spherical Great-Circle Distance Calculation (WGS-84)",
+                "formula": "d = 2R * atan2(√a, √(1-a))",
+                "timeComplexity": "O(1)",
+                "spaceComplexity": "O(1)",
+            },
+            "dijkstra": {
+                "name": "Dijkstra's Single-Source Shortest Path",
+                "purpose": "Optimal Shortest Route Computation on Road Network",
+                "priorityQueue": "Binary Min-Heap",
+                "timeComplexity": "O((|V| + |E|) log |V|)",
+                "spaceComplexity": "O(|V|)",
+            },
+            "astar": {
+                "name": "A* Goal-Directed Heuristic Search",
+                "purpose": "Pruned Route Optimization towards Target Workshop",
+                "heuristic": "Haversine Distance (Admissible: h(n) <= h*(n), Consistent)",
+                "timeComplexity": "O((|V| + |E|) log |V|) worst-case; O(b^d) directed",
+                "spaceComplexity": "O(|V|)",
+            },
+            "garage_ranking": {
+                "name": "Multi-Criteria Normalized Utility Scoring & Ranking",
+                "purpose": "Composite Workshop Recommendation matching Damage Specializations",
+                "sortingAlgorithm": "Timsort",
+                "timeComplexity": "O(N log N)",
+                "spaceComplexity": "O(N)",
+            },
+        },
+        "supportedHubs": ["pune", "mumbai", "delhi"],
+        "simulationDisclaimer": "Topological arterial road network model grounded in verified real intersection coordinates for academic demonstration.",
+    }
+
+
+@app.get("/api/daa/graph")
+def get_road_network_graph(city: str = Query("pune"), request: Request = None):
+    """Returns the serialized topological road network graph for interactive canvas/map rendering."""
+    daa_svc: DAAService = getattr(request.app.state, "daa_service", None) if request and hasattr(request, "app") else None
+    if not daa_svc:
+        daa_svc = get_daa_service()
+    return daa_svc.get_road_network(city=city)
+
+
+@app.post("/api/daa/route")
+def calculate_route(req: DAARouteRequest, request: Request = None):
+    """Computes shortest path from user to destination garage using Dijkstra or A*."""
+    daa_svc: DAAService = getattr(request.app.state, "daa_service", None) if request and hasattr(request, "app") else None
+    if not daa_svc:
+        daa_svc = get_daa_service()
+    return daa_svc.compute_optimized_route(
+        user_lat=req.user_lat,
+        user_lon=req.user_lon,
+        destination_lat=req.garage_lat,
+        destination_lon=req.garage_lon,
+        destination_id=req.garage_id,
+        destination_name=req.garage_name,
+        city=req.city,
+        algorithm=req.algorithm,
+    )
+
+
+@app.post("/api/daa/compare")
+def compare_routing_algorithms_endpoint(req: DAACompareRequest, request: Request = None):
+    """Runs Dijkstra vs A* head-to-head on the identical graph to compare execution time, nodes explored, and cost."""
+    daa_svc: DAAService = getattr(request.app.state, "daa_service", None) if request and hasattr(request, "app") else None
+    if not daa_svc:
+        daa_svc = get_daa_service()
+    return daa_svc.compare_algorithms_for_destination(
+        user_lat=req.user_lat,
+        user_lon=req.user_lon,
+        destination_lat=req.garage_lat,
+        destination_lon=req.garage_lon,
+        destination_id=req.garage_id,
+        destination_name=req.garage_name,
+        city=req.city,
+    )
 
