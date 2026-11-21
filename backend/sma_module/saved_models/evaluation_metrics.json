@@ -1,13 +1,24 @@
 {
-  "modelName": "TF-IDF + Logistic Regression (Multinomial)",
+  "modelName": "Multinomial Logistic Regression (Balanced)",
   "datasetSize": 120,
-  "trainSamples": 96,
-  "testSamples": 24,
+  "trainSamples": 83,
+  "valSamples": 19,
+  "testSamples": 18,
+  "validationComparison": {
+    "logisticRegression": {
+      "accuracy": 0.7895,
+      "macroF1": 0.7731
+    },
+    "linearSVC": {
+      "accuracy": 0.7895,
+      "macroF1": 0.7731
+    }
+  },
   "accuracy": 0.8333,
-  "macroPrecision": 0.85,
-  "macroRecall": 0.8238,
-  "macroF1Score": 0.8283,
-  "weightedF1Score": 0.827,
+  "macroPrecision": 0.8426,
+  "macroRecall": 0.825,
+  "macroF1Score": 0.8301,
+  "weightedF1Score": 0.829,
   "classes": [
     "negative",
     "neutral",
@@ -15,44 +26,63 @@
   ],
   "perClassMetrics": {
     "negative": {
-      "precision": 0.8,
-      "recall": 0.5714,
+      "precision": 0.75,
+      "recall": 0.6,
       "f1Score": 0.6667,
-      "testSupport": 7
+      "testSupport": 5
     },
     "neutral": {
       "precision": 1.0,
       "recall": 1.0,
       "f1Score": 1.0,
-      "testSupport": 7
+      "testSupport": 5
     },
     "positive": {
-      "precision": 0.75,
-      "recall": 0.9,
-      "f1Score": 0.8182,
-      "testSupport": 10
+      "precision": 0.7778,
+      "recall": 0.875,
+      "f1Score": 0.8235,
+      "testSupport": 8
     }
   },
   "confusionMatrix": [
     [
-      4,
+      3,
       0,
-      3
+      2
     ],
     [
       0,
-      7,
+      5,
       0
     ],
     [
       1,
       0,
-      9
+      7
+    ]
+  ],
+  "confusionMatrixNormalized": [
+    [
+      0.6,
+      0.0,
+      0.4
+    ],
+    [
+      0.0,
+      1.0,
+      0.0
+    ],
+    [
+      0.125,
+      0.0,
+      0.875
     ]
   ],
   "hyperparameters": {
-    "vectorizer": "TF-IDF (1-2 ngrams, sublinear_tf=True)",
+    "vectorizer": "TF-IDF (1-2 ngrams, sublinear_tf=True, max_features=2500)",
     "classifier": "LogisticRegression(C=1.5, class_weight='balanced')",
-    "testSplit": 0.2
+    "trainRatio": 0.7,
+    "valRatio": 0.15,
+    "testRatio": 0.15
   }
 }

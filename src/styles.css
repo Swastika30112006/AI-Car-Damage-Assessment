@@ -4515,3 +4515,79 @@ h1 {
   color: #64748b;
   border: 1px solid #e2e8f0;
 }
+
+/* ==========================================================================
+   CONFUSION MATRIX & YOLO PERFORMANCE VISUALIZATIONS
+   ========================================================================== */
+
+.cm-container {
+  margin-top: 10px;
+  overflow-x: auto;
+}
+
+.cm-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11.5px;
+  text-align: center;
+}
+
+.cm-table th, .cm-table td {
+  padding: 6px 8px;
+  border: 1px solid #e2e8f0;
+}
+
+.cm-table th {
+  background: #f8fafc;
+  font-weight: 700;
+  color: #475569;
+  font-size: 11px;
+}
+
+.cm-cell-diag {
+  background: #ecfdf5;
+  color: #065f46;
+  font-weight: 800;
+}
+
+.cm-cell-off {
+  background: #f8fafc;
+  color: #64748b;
+}
+
+.cm-cell-error {
+  background: #fef2f2;
+  color: #991b1b;
+  font-weight: 600;
+}
+
+.yolo-target-badge {
+  font-size: 11px;
+  font-weight: 800;
+  padding: 3px 8px;
+  border-radius: 6px;
+  display: inline-block;
+}
+
+.yolo-target-badge.achieved {
+  background: #dcfce7;
+  color: #15803d;
+  border: 1px solid #bbf7d0;
+}
+
+.yolo-target-badge.partial {
+  background: #fef3c7;
+  color: #b45309;
+  border: 1px solid #fde68a;
+}
+
+.yolo-analysis-note {
+  background: #fffbeb;
+  border-left: 3px solid #f59e0b;
+  padding: 10px 14px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  color: #78350f;
+  margin-top: 12px;
+  line-height: 1.45;
+}

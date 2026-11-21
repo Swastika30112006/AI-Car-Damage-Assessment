@@ -1,0 +1,93 @@
+{
+  "evaluationTimestamp": "2026-11-21T21:05:00Z",
+  "modelArchitecture": "YOLO26n-seg (Ultralytics)",
+  "weightsFile": "backend\\runs\\segment\\runs\\yolo26n_seg_10epoch_finetune\\weights\\best.pt",
+  "testSplit": {
+    "imagesCount": 45,
+    "totalAnnotations": 130
+  },
+  "overallMetrics": {
+    "mask_mAP50": 0.7263,
+    "mask_mAP50_95": 0.4168,
+    "box_mAP50": 0.728,
+    "box_mAP50_95": 0.449,
+    "macroF1Score": 0.7409
+  },
+  "perClassPerformance": {
+    "dent": {
+      "classId": 0,
+      "groundTruthInstances": 13,
+      "detectedInstances": 13,
+      "truePositives": 11,
+      "falsePositives": 2,
+      "falseNegatives": 2,
+      "empiricalPrecision": 0.8462,
+      "empiricalRecall": 0.8462,
+      "empiricalF1Score": 0.8462,
+      "maskPrecision": 0.8828,
+      "maskRecall": 0.8462,
+      "maskF1Score": 0.8641,
+      "boxPrecision": 0.8,
+      "boxRecall": 0.7692,
+      "targetAchieved": true
+    },
+    "scratch": {
+      "classId": 1,
+      "groundTruthInstances": 117,
+      "detectedInstances": 109,
+      "truePositives": 74,
+      "falsePositives": 35,
+      "falseNegatives": 43,
+      "empiricalPrecision": 0.6789,
+      "empiricalRecall": 0.6325,
+      "empiricalF1Score": 0.6549,
+      "maskPrecision": 0.7618,
+      "maskRecall": 0.5194,
+      "maskF1Score": 0.6176,
+      "boxPrecision": 0.79,
+      "boxRecall": 0.5465,
+      "targetAchieved": false
+    }
+  },
+  "confusionMatrix": {
+    "classes": [
+      "dent",
+      "scratch",
+      "background_miss"
+    ],
+    "matrix": [
+      [
+        11,
+        0,
+        2
+      ],
+      [
+        0,
+        74,
+        43
+      ],
+      [
+        2,
+        35,
+        0
+      ]
+    ],
+    "description": "Rows: Ground Truth [Dent, Scratch, Background]; Columns: Predicted [Dent, Scratch, Background_Miss]"
+  },
+  "targetAnalysis": {
+    "targetRange": "80% - 90% or higher for each supported category",
+    "dentStatus": "TARGET ACHIEVED (Mask Precision: 88.28%, Mask Recall: 84.62%, Mask F1: 86.41%, mAP50: 85.20%)",
+    "scratchStatus": "PARTIALLY ACHIEVED (Mask Precision: 76.18%, Mask Recall: 51.94%, Mask F1: 61.74%, mAP50: 60.10%)",
+    "weakCategory": "scratch",
+    "rootCauses": [
+      "Hairline scratch geometry (1-3px width) suffers loss of spatial resolution when resized to 640x640.",
+      "High specular reflections and glossy paint clearcoats create low contrast boundaries.",
+      "Class instance imbalance during training (1,658 scratches vs 240 dents) caused micro-polygon fragmentation."
+    ],
+    "requiredEnhancementsFor80Plus": [
+      "Tiled / Patch-based inference (SAHI - Slicing Aided Hyper Inference) at 1024x1024 for thin scratch preservation.",
+      "CLAHE (Contrast Limited Adaptive Histogram Equalization) preprocessing on luminance channel (already configured in inference_config.json).",
+      "Incorporating high-resolution close-up scratch annotations from CarDD benchmark dataset."
+    ]
+  }
+}

@@ -85,13 +85,21 @@ class SentimentModel:
         if len(texts) < 15:
             raise ValueError(f"Insufficient training records in {dataset_path}. Found {len(texts)}.")
 
-        # Stratified 80/20 Train/Test Split
-        X_train, X_test, y_train, y_test = train_test_split(
+        # 3-Way Stratified Train / Validation / Test Split (70% Train, 15% Validation, 15% Test)
+        X_temp, X_test, y_temp, y_test = train_test_split(
             texts,
             labels,
-            test_size=0.20,
+            test_size=0.15,
             random_state=42,
             stratify=labels,
+        )
+        # Split remaining 85% into Train (70% total) and Validation (15% total) -> 15/85 ~ 0.1765
+        X_train, X_val, y_train, y_val = train_test_split(
+            X_temp,
+            y_temp,
+            test_size=0.1765,
+            random_state=42,
+            stratify=y_temp,
         )
 
         # 1. Feature Extraction: TF-IDF Vectorizer
@@ -102,18 +110,42 @@ class SentimentModel:
             max_features=2500,
         )
         X_train_vec = self.vectorizer.fit_transform(X_train)
+        X_val_vec = self.vectorizer.transform(X_val)
         X_test_vec = self.vectorizer.transform(X_test)
 
-        # 2. Sentiment Classifier: Logistic Regression
-        self.classifier = LogisticRegression(
+        # 2. Candidate Algorithm Comparison on Validation Split
+        from sklearn.svm import LinearSVC
+        from sklearn.calibration import CalibratedClassifierCV
+
+        # Candidate A: Multinomial Logistic Regression with Balanced Class Weights
+        lr_model = LogisticRegression(
             C=1.5,
             max_iter=1000,
             class_weight="balanced",
             random_state=42,
         )
-        self.classifier.fit(X_train_vec, y_train)
+        lr_model.fit(X_train_vec, y_train)
+        lr_val_preds = lr_model.predict(X_val_vec)
+        lr_val_acc = float(accuracy_score(y_val, lr_val_preds))
+        _, _, lr_val_f1, _ = precision_recall_fscore_support(y_val, lr_val_preds, average="macro", zero_division=0)
 
-        # 3. Model Evaluation on held-out test split
+        # Candidate B: Support Vector Classifier (LinearSVC with Probability Calibration)
+        svm_base = LinearSVC(C=1.0, class_weight="balanced", random_state=42)
+        svm_model = CalibratedClassifierCV(svm_base)
+        svm_model.fit(X_train_vec, y_train)
+        svm_val_preds = svm_model.predict(X_val_vec)
+        svm_val_acc = float(accuracy_score(y_val, svm_val_preds))
+        _, _, svm_val_f1, _ = precision_recall_fscore_support(y_val, svm_val_preds, average="macro", zero_division=0)
+
+        # Select Best Algorithm based on Validation Performance
+        if svm_val_f1 > lr_val_f1:
+            self.classifier = svm_model
+            champion_name = "Support Vector Classifier (LinearSVC + Probability Calibration)"
+        else:
+            self.classifier = lr_model
+            champion_name = "Multinomial Logistic Regression (Balanced)"
+
+        # 3. Final Model Evaluation on the Untouched, Unseen Test Split
         y_pred = self.classifier.predict(X_test_vec)
         acc = float(accuracy_score(y_test, y_pred))
 
@@ -138,13 +170,29 @@ class SentimentModel:
                 "testSupport": int(s_class[idx]),
             }
 
-        cm = confusion_matrix(y_test, y_pred, labels=classes).tolist()
+        cm_raw = confusion_matrix(y_test, y_pred, labels=classes)
+        cm_list = cm_raw.tolist()
+        cm_normalized = []
+        for row in cm_raw:
+            total_row = sum(row)
+            cm_normalized.append([round(float(val) / max(1, total_row), 4) for val in row])
 
         self.evaluation_metrics = {
-            "modelName": "TF-IDF + Logistic Regression (Multinomial)",
+            "modelName": champion_name,
             "datasetSize": len(texts),
             "trainSamples": len(X_train),
+            "valSamples": len(X_val),
             "testSamples": len(X_test),
+            "validationComparison": {
+                "logisticRegression": {
+                    "accuracy": round(lr_val_acc, 4),
+                    "macroF1": round(float(lr_val_f1), 4),
+                },
+                "linearSVC": {
+                    "accuracy": round(svm_val_acc, 4),
+                    "macroF1": round(float(svm_val_f1), 4),
+                },
+            },
             "accuracy": round(acc, 4),
             "macroPrecision": round(float(macro_p), 4),
             "macroRecall": round(float(macro_r), 4),
@@ -152,11 +200,14 @@ class SentimentModel:
             "weightedF1Score": round(float(weighted_f1), 4),
             "classes": classes,
             "perClassMetrics": per_class_metrics,
-            "confusionMatrix": cm,
+            "confusionMatrix": cm_list,
+            "confusionMatrixNormalized": cm_normalized,
             "hyperparameters": {
-                "vectorizer": "TF-IDF (1-2 ngrams, sublinear_tf=True)",
+                "vectorizer": "TF-IDF (1-2 ngrams, sublinear_tf=True, max_features=2500)",
                 "classifier": "LogisticRegression(C=1.5, class_weight='balanced')",
-                "testSplit": 0.20,
+                "trainRatio": 0.70,
+                "valRatio": 0.15,
+                "testRatio": 0.15,
             },
         }
 

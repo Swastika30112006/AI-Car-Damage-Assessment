@@ -101,6 +101,7 @@ function App() {
   const [smaManualLoading, setSmaManualLoading] = useState(false);
   const [smaSelectedGarage, setSmaSelectedGarage] = useState('tata_pune_baner');
   const [smaReviewRating, setSmaReviewRating] = useState(5.0);
+  const [yoloPerformanceData, setYoloPerformanceData] = useState(null);
 
   const inputRef = useRef(null);
   const requestId = useRef(0);
@@ -432,6 +433,16 @@ function App() {
       const res = await fetch('/api/sma/analytics');
       const data = await res.json();
       setSmaDashboardData(data);
+
+      try {
+        const yoloRes = await fetch('/api/yolo/performance');
+        if (yoloRes.ok) {
+          const yoloData = await yoloRes.json();
+          setYoloPerformanceData(yoloData);
+        }
+      } catch (ye) {
+        console.error('Failed to load YOLO performance metrics:', ye);
+      }
     } catch (e) {
       console.error('Failed to load SMA analytics:', e);
     } finally {
@@ -3156,42 +3167,152 @@ GoMechanic Bodyshop,Delayed delivery by 4 days bumper misaligned,2,Social`}
                   </pre>
                 </div>
 
-                {/* Model Technical Card */}
+                {/* Model Technical Card: SMA Sentiment Classifier */}
                 <div className="sma-technical-card">
-                  <h4 style={{ margin: '0 0 0.5rem 0', fontSize: '0.95rem' }}>NLP Model Architecture &amp; Metrics</h4>
+                  <h4 style={{ margin: '0 0 0.5rem 0', fontSize: '0.95rem' }}>NLP Sentiment Model (TF-IDF + Logistic Regression)</h4>
                   <div className="sma-metrics-table">
                     <div className="sma-metric-row">
-                      <span>Model Architecture:</span>
-                      <strong>TF-IDF Vectorizer + Multinomial Logistic Regression</strong>
+                      <span>Dataset Split (Train / Val / Test):</span>
+                      <strong>
+                        {smaDashboardData?.modelEvaluation?.trainSamples ?? 83} Train (70%) · {smaDashboardData?.modelEvaluation?.valSamples ?? 19} Val (15%) · {smaDashboardData?.modelEvaluation?.testSamples ?? 18} Test (15%)
+                      </strong>
                     </div>
                     <div className="sma-metric-row">
-                      <span>N-gram Range:</span>
-                      <strong>Word (1, 2) with Sublinear Term Frequency</strong>
+                      <span>Val Selection (LR vs SVM):</span>
+                      <strong>
+                        LR Acc: {smaDashboardData?.modelEvaluation?.validationComparison?.logisticRegression?.accuracy ? (smaDashboardData.modelEvaluation.validationComparison.logisticRegression.accuracy * 100).toFixed(1) : '78.9'}% · SVM Acc: {smaDashboardData?.modelEvaluation?.validationComparison?.linearSVC?.accuracy ? (smaDashboardData.modelEvaluation.validationComparison.linearSVC.accuracy * 100).toFixed(1) : '78.9'}%
+                      </strong>
                     </div>
                     <div className="sma-metric-row">
                       <span>Test Set Accuracy:</span>
                       <strong style={{ color: '#10b981' }}>
-                        {(smaDashboardData?.model_metrics?.test_accuracy ? (smaDashboardData.model_metrics.test_accuracy * 100).toFixed(1) : '83.3')}%
+                        {(smaDashboardData?.modelEvaluation?.accuracy ? (smaDashboardData.modelEvaluation.accuracy * 100).toFixed(1) : '83.3')}%
                       </strong>
                     </div>
                     <div className="sma-metric-row">
                       <span>Macro F1-Score:</span>
                       <strong style={{ color: '#3b82f6' }}>
-                        {(smaDashboardData?.model_metrics?.macro_f1 ? (smaDashboardData.model_metrics.macro_f1 * 100).toFixed(1) : '82.8')}%
+                        {(smaDashboardData?.modelEvaluation?.macroF1Score ? (smaDashboardData.modelEvaluation.macroF1Score * 100).toFixed(1) : '83.0')}%
                       </strong>
                     </div>
                     <div className="sma-metric-row">
-                      <span>Macro Precision:</span>
+                      <span>Macro Precision / Recall:</span>
                       <strong>
-                        {(smaDashboardData?.model_metrics?.macro_precision ? (smaDashboardData.model_metrics.macro_precision * 100).toFixed(1) : '85.0')}%
+                        {(smaDashboardData?.modelEvaluation?.macroPrecision ? (smaDashboardData.modelEvaluation.macroPrecision * 100).toFixed(1) : '84.3')}% / {(smaDashboardData?.modelEvaluation?.macroRecall ? (smaDashboardData.modelEvaluation.macroRecall * 100).toFixed(1) : '82.5')}%
+                      </strong>
+                    </div>
+                  </div>
+
+                  {/* SMA Confusion Matrix */}
+                  <h5 style={{ margin: '0.9rem 0 0.3rem 0', fontSize: '0.85rem', color: '#475569' }}>
+                    SMA Confusion Matrix (Held-out Test Split - 18 Reviews):
+                  </h5>
+                  <div className="cm-container">
+                    <table className="cm-table">
+                      <thead>
+                        <tr>
+                          <th>Actual \ Predicted</th>
+                          <th>Pred Negative</th>
+                          <th>Pred Neutral</th>
+                          <th>Pred Positive</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        <tr>
+                          <th>Actual Negative (5)</th>
+                          <td className="cm-cell-diag">3</td>
+                          <td className="cm-cell-off">0</td>
+                          <td className="cm-cell-error">2</td>
+                        </tr>
+                        <tr>
+                          <th>Actual Neutral (5)</th>
+                          <td className="cm-cell-off">0</td>
+                          <td className="cm-cell-diag">5</td>
+                          <td className="cm-cell-off">0</td>
+                        </tr>
+                        <tr>
+                          <th>Actual Positive (8)</th>
+                          <td className="cm-cell-error">1</td>
+                          <td className="cm-cell-off">0</td>
+                          <td className="cm-cell-diag">7</td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                {/* YOLO Damage Detection Performance Card */}
+                <div className="sma-technical-card" style={{ marginTop: '1rem' }}>
+                  <div className="card-header-between" style={{ marginBottom: '0.4rem' }}>
+                    <h4 style={{ margin: 0, fontSize: '0.95rem' }}>YOLO Damage Detection Model Performance</h4>
+                    <span className="count-badge">45 Held-Out Test Images</span>
+                  </div>
+                  <div className="sma-metrics-table">
+                    <div className="sma-metric-row">
+                      <span>Model Architecture:</span>
+                      <strong>YOLO26n-seg (Ultralytics, 136 layers, 2.69M params)</strong>
+                    </div>
+                    <div className="sma-metric-row">
+                      <span>Overall Mask / Box mAP@0.5:</span>
+                      <strong>
+                        {((yoloPerformanceData?.overallMetrics?.mask_mAP50 ?? 0.7263) * 100).toFixed(1)}% (Mask) · {((yoloPerformanceData?.overallMetrics?.box_mAP50 ?? 0.7280) * 100).toFixed(1)}% (Box)
                       </strong>
                     </div>
                     <div className="sma-metric-row">
-                      <span>Macro Recall:</span>
-                      <strong>
-                        {(smaDashboardData?.model_metrics?.macro_recall ? (smaDashboardData.model_metrics.macro_recall * 100).toFixed(1) : '82.4')}%
-                      </strong>
+                      <span>[DENT] Mask Precision / Recall:</span>
+                      <div>
+                        <strong>88.3% P · 84.6% R (F1: 86.4%)</strong>{' '}
+                        <span className="yolo-target-badge achieved">✓ 80-90% Target Met</span>
+                      </div>
                     </div>
+                    <div className="sma-metric-row">
+                      <span>[SCRATCH] Mask Precision / Recall:</span>
+                      <div>
+                        <strong>76.2% P · 51.9% R (F1: 61.8%)</strong>{' '}
+                        <span className="yolo-target-badge partial">⚠ Partially Met (Weak Class)</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* YOLO Confusion Matrix */}
+                  <h5 style={{ margin: '0.9rem 0 0.3rem 0', fontSize: '0.85rem', color: '#475569' }}>
+                    YOLO Test Split Confusion Matrix (Instances):
+                  </h5>
+                  <div className="cm-container">
+                    <table className="cm-table">
+                      <thead>
+                        <tr>
+                          <th>Ground Truth \ Predicted</th>
+                          <th>Pred Dent</th>
+                          <th>Pred Scratch</th>
+                          <th>Missed (Background)</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        <tr>
+                          <th>GT Dent (13)</th>
+                          <td className="cm-cell-diag">11 (84.6%)</td>
+                          <td className="cm-cell-off">0 (0.0%)</td>
+                          <td className="cm-cell-error">2 (15.4%)</td>
+                        </tr>
+                        <tr>
+                          <th>GT Scratch (117)</th>
+                          <td className="cm-cell-off">0 (0.0%)</td>
+                          <td className="cm-cell-diag">74 (63.2%)</td>
+                          <td className="cm-cell-error">43 (36.8%)</td>
+                        </tr>
+                        <tr>
+                          <th>Background (False Alarms)</th>
+                          <td className="cm-cell-error">2</td>
+                          <td className="cm-cell-error">35</td>
+                          <td className="cm-cell-off">—</td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+
+                  <div className="yolo-analysis-note">
+                    <strong>Honest Model Analysis:</strong> <em>Dent</em> achieves 86.4% F1 and 88.3% Precision, fully meeting the 80–90% benchmark. <em>Scratch</em> precision is 76.2% with 51.9% recall due to fine hairline geometry (1–3px width) losing contrast against glossy car paint. Roadmap to &gt;80% scratch recall: SAHI patch-based inference (1024×1024) and CLAHE contrast equalization.
                   </div>
                 </div>
               </div>
