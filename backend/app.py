@@ -45,6 +45,7 @@ from backend.rl_module.train import train_q_learning_agent
 from backend.daa_module.service import DAAService, get_daa_service
 from backend.daa_module.garage_ranking import infer_required_specializations, rank_garages
 from backend.daa_module.haversine import haversine_distance_km
+from backend.sma_module.service import SMAService, get_sma_service
 
 import sys
 from datetime import datetime
@@ -111,6 +112,7 @@ async def lifespan(app: FastAPI):
     app.state.ann_predictor = get_ann_predictor()
     app.state.rl_agent = get_rl_agent()
     app.state.daa_service = get_daa_service()
+    app.state.sma_service = get_sma_service()
     app.state.engine_type = "cv_fallback"
 
     # Initialize Blockchain Claim Verification
@@ -251,6 +253,17 @@ class DAACompareRequest(BaseModel):
     garage_name: str = Field("Destination Garage", example="Bavaria Motors Tata")
     city: str = Field("pune", example="pune")
     trials: int = Field(3, ge=1, le=20)
+
+
+class SMATextAnalyzeRequest(BaseModel):
+    text: str = Field(..., min_length=2, example="Fast denting service and great paint job.")
+
+
+class SMAReviewSubmitRequest(BaseModel):
+    garage_id: str = Field(..., example="tata_pune_baner")
+    garage_name: str = Field("Automotive Bodyshop", example="Bavaria Motors Tata")
+    review_text: str = Field(..., min_length=5, example="Very satisfied with the quick turnaround.")
+    rating: Optional[float] = Field(None, ge=1.0, le=5.0, example=5.0)
 
 
 # ---------------------------------------------------------
@@ -887,10 +900,11 @@ def get_repair_centres(
     vehicle_make: Optional[str] = Query(None),
     radius_km: float = Query(25.0),
     authorised_only: bool = Query(False),
-    sort_by: str = Query("daa_rank"),  # "daa_rank", "distance", "rating"
+    sort_by: str = Query("daa_rank"),  # "daa_rank", "distance", "rating", "reputation"
     damage_types: Optional[str] = Query(None),
     severity: Optional[str] = Query(None),
     rl_action: Optional[str] = Query(None),
+    request: Request = None,
 ):
     """Finds nearby repair centres with verified contact info, DAA multi-criteria ranking, and vehicle brand prioritization."""
     query_lat = lat
@@ -936,10 +950,18 @@ def get_repair_centres(
         rl_recommended_action=rl_action,
     )
 
+    # Enrich with Social Media Analytics (SMA) sentiment & reputation
+    sma_svc = getattr(request.app.state, "sma_service", None) if request and hasattr(request, "app") else None
+    if not sma_svc:
+        sma_svc = get_sma_service()
+    ranked_centres = sma_svc.enrich_garages_with_sentiment(ranked_centres)
+
     if sort_by == "distance":
         ranked_centres.sort(key=lambda x: x.get("distanceKm", 999.0))
     elif sort_by == "rating":
         ranked_centres.sort(key=lambda x: (x.get("rating") or 0.0), reverse=True)
+    elif sort_by == "reputation":
+        ranked_centres.sort(key=lambda x: (x.get("reputationScore") or 0.0), reverse=True)
     # default "daa_rank" is already sorted descending by rankingScore
 
     return {
@@ -1288,4 +1310,67 @@ def compare_routing_algorithms_endpoint(req: DAACompareRequest, request: Request
         destination_name=req.garage_name,
         city=req.city,
     )
+
+
+# ---------------------------------------------------------
+# Social Media Analytics (SMA) & Garage Reputation Endpoints
+# ---------------------------------------------------------
+
+@app.get("/api/sma/analytics")
+def get_sma_analytics_dashboard(request: Request = None):
+    """Returns visual dashboard analytics: sentiment distribution, CSAT, keywords, and model metrics."""
+    sma_svc: SMAService = getattr(request.app.state, "sma_service", None) if request and hasattr(request, "app") else None
+    if not sma_svc:
+        sma_svc = get_sma_service()
+    return sma_svc.get_dashboard_analytics()
+
+
+@app.post("/api/sma/analyze-text")
+def analyze_review_sentiment(req: SMATextAnalyzeRequest, request: Request = None):
+    """Classifies sentiment of manual review input text in real time."""
+    sma_svc: SMAService = getattr(request.app.state, "sma_service", None) if request and hasattr(request, "app") else None
+    if not sma_svc:
+        sma_svc = get_sma_service()
+    return sma_svc.analyze_single_text(req.text)
+
+
+@app.post("/api/sma/add-review")
+def add_customer_review(req: SMAReviewSubmitRequest, request: Request = None):
+    """Adds a single customer review, runs NLP sentiment prediction, and updates garage reputation."""
+    sma_svc: SMAService = getattr(request.app.state, "sma_service", None) if request and hasattr(request, "app") else None
+    if not sma_svc:
+        sma_svc = get_sma_service()
+    return sma_svc.add_review(
+        garage_id=req.garage_id,
+        garage_name=req.garage_name,
+        review_text=req.review_text,
+        rating=req.rating,
+    )
+
+
+@app.post("/api/sma/upload-csv")
+async def upload_reviews_csv(
+    file: UploadFile = File(...),
+    default_garage_id: str = Form("custom_upload"),
+    request: Request = None,
+):
+    """Uploads and ingests a custom CSV review dataset with dynamic NLP classification."""
+    if not file.filename.endswith(".csv"):
+        raise HTTPException(status_code=400, detail="Only CSV files are supported.")
+
+    content = await file.read()
+    sma_svc: SMAService = getattr(request.app.state, "sma_service", None) if request and hasattr(request, "app") else None
+    if not sma_svc:
+        sma_svc = get_sma_service()
+
+    return sma_svc.upload_reviews_csv(content, default_garage_id=default_garage_id)
+
+
+@app.get("/api/sma/garage/{garage_id}")
+def get_garage_sentiment_profile(garage_id: str, garage_name: Optional[str] = None, request: Request = None):
+    """Retrieves detailed sentiment breakdown, CSAT, and reviews for a specific garage."""
+    sma_svc: SMAService = getattr(request.app.state, "sma_service", None) if request and hasattr(request, "app") else None
+    if not sma_svc:
+        sma_svc = get_sma_service()
+    return sma_svc.get_garage_reputation(garage_id, garage_name=garage_name)
 

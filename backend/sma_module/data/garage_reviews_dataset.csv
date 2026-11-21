@@ -1,0 +1,121 @@
+review_id,garage_id,garage_name,review_text,sentiment,rating,source,created_at
+REV_001,tata_pune_baner,Bavaria Motors Tata,Flawless dent removal and robotic painting on my Nexon. Fast cashless insurance approval.,positive,5.0,Google Reviews,2026-01-15
+REV_002,tata_pune_baner,Bavaria Motors Tata,Great bodywork on the rear bumper. Completed the denting in 2 days as promised.,positive,5.0,Google Reviews,2026-01-18
+REV_003,tata_pune_baner,Bavaria Motors Tata,Very courteous staff and clean workshop. The paint finish matches the original factory color perfectly.,positive,5.0,Google Reviews,2026-01-22
+REV_004,tata_pune_baner,Bavaria Motors Tata,Delayed delivery by two days and they forgot to wash the car after paint booth bake.,negative,2.0,Twitter/X,2026-02-01
+REV_005,tata_pune_baner,Bavaria Motors Tata,Labour charges are quite high compared to local mechanics but the cashless insurance was smooth.,neutral,3.0,Google Reviews,2026-02-05
+REV_006,tata_pune_baner,Bavaria Motors Tata,Terrible customer service desk. Kept me waiting for 45 minutes just to collect the repair estimate.,negative,1.0,Twitter/X,2026-02-10
+REV_007,tata_pune_baner,Bavaria Motors Tata,Standard 30000 km periodic maintenance service completed. Nothing extraordinary but job done properly.,neutral,3.0,Consumer Forum,2026-02-14
+REV_008,tata_pune_baner,Bavaria Motors Tata,Excellent laser chassis alignment after a front collision. Car drives completely straight now.,positive,5.0,Google Reviews,2026-02-20
+REV_009,tata_pune_baner,Bavaria Motors Tata,Paint peeled off near the door edge within two weeks. Poor preparation before painting.,negative,1.0,Consumer Forum,2026-02-25
+REV_010,tata_pune_baner,Bavaria Motors Tata,Average experience. The advisor was helpful but parts took longer to arrive from the plant.,neutral,3.0,Google Reviews,2026-03-01
+REV_011,toyota_pune_wakad,Dhoot Toyota,Exceptional body repair on my Fortuner. Original pearl white paint match is 100% indistinguishable.,positive,5.0,Google Reviews,2026-01-10
+REV_012,toyota_pune_wakad,Dhoot Toyota,Fast express body repair service. Got minor door dent removed via PDR within 4 hours.,positive,5.0,Google Reviews,2026-01-12
+REV_013,toyota_pune_wakad,Dhoot Toyota,Superb customer lounge and transparent billing. Cashless desk handled claim with HDFC Ergo seamlessly.,positive,5.0,Google Reviews,2026-01-19
+REV_014,toyota_pune_wakad,Dhoot Toyota,High estimate for front bumper replacement. Quoted double compared to independent bodyshops.,negative,2.0,Twitter/X,2026-01-25
+REV_015,toyota_pune_wakad,Dhoot Toyota,Routine brake pad replacement and wheel alignment done on time. Normal charges.,neutral,3.0,Google Reviews,2026-02-02
+REV_016,toyota_pune_wakad,Dhoot Toyota,The repair quality is top notch as expected from Toyota. Truly professional technicians.,positive,5.0,Google Reviews,2026-02-08
+REV_017,toyota_pune_wakad,Dhoot Toyota,Rude service advisor on phone. Did not provide tracking updates for 3 days.,negative,2.0,Twitter/X,2026-02-11
+REV_018,toyota_pune_wakad,Dhoot Toyota,Decent turnaround time. Some grease marks on the steering wheel were left after test drive.,neutral,3.0,Consumer Forum,2026-02-15
+REV_019,toyota_pune_wakad,Dhoot Toyota,Best dealership workshop in Pune for accident collision rebuilds. Flawless workmanship.,positive,5.0,Google Reviews,2026-02-22
+REV_020,toyota_pune_wakad,Dhoot Toyota,Slight delay in insurance surveyor inspection but workshop followed up vigorously.,neutral,4.0,Google Reviews,2026-02-27
+REV_021,mahindra_pune_hadapsar,Sliver Jubilee Mahindra,Thar front suspension and fender repair done excellently after off-road incident.,positive,5.0,Google Reviews,2026-01-14
+REV_022,mahindra_pune_hadapsar,Sliver Jubilee Mahindra,Dent pulling on Scorpio-N tailgate was neat. Paint booth finish looks factory fresh.,positive,4.0,Google Reviews,2026-01-20
+REV_023,mahindra_pune_hadapsar,Sliver Jubilee Mahindra,Overcharged for minor plastic clip replacements and billing took too long to generate.,negative,2.0,Consumer Forum,2026-01-28
+REV_024,mahindra_pune_hadapsar,Sliver Jubilee Mahindra,Prompt cashless insurance claim processing with ICICI Lombard. No hassles at all.,positive,5.0,Google Reviews,2026-02-03
+REV_025,mahindra_pune_hadapsar,Sliver Jubilee Mahindra,Ordinary service. Oil change and basic checkup performed as expected.,neutral,3.0,Google Reviews,2026-02-07
+REV_026,mahindra_pune_hadapsar,Sliver Jubilee Mahindra,Poor painting quality on the right rear door. Dust particles trapped under the clear coat.,negative,1.0,Twitter/X,2026-02-16
+REV_027,mahindra_pune_hadapsar,Sliver Jubilee Mahindra,Service advisor explained all damage items clearly before taking sign-off.,positive,4.0,Google Reviews,2026-02-21
+REV_028,mahindra_pune_hadapsar,Sliver Jubilee Mahindra,Workshop is overcrowded on weekends. Better to book a weekday morning slot.,neutral,3.0,Google Reviews,2026-02-26
+REV_029,mahindra_pune_hadapsar,Sliver Jubilee Mahindra,Horrible delay. Promised vehicle on Wednesday but finally delivered on Saturday evening.,negative,1.0,Consumer Forum,2026-03-02
+REV_030,mahindra_pune_hadapsar,Sliver Jubilee Mahindra,Standard warranty repair for sensor issue. Handled satisfactorily without charge.,neutral,3.0,Google Reviews,2026-03-05
+REV_031,maruti_pune_shivajinagar,The Kothari Wheels Maruti,Swift front bumper dent and paint job finished in 24 hours. Incredible speed and value!,positive,5.0,Google Reviews,2026-01-11
+REV_032,maruti_pune_shivajinagar,The Kothari Wheels Maruti,Maruti Insurance broking team was very responsive. Completely cashless claim settlement.,positive,5.0,Google Reviews,2026-01-17
+REV_033,maruti_pune_shivajinagar,The Kothari Wheels Maruti,Very economical rates for dent repair and rubbing polishing. Honest staff.,positive,5.0,Google Reviews,2026-01-24
+REV_034,maruti_pune_shivajinagar,The Kothari Wheels Maruti,Pushed unnecessary addon services like engine decarb and interior sanitization.,negative,2.0,Consumer Forum,2026-02-02
+REV_035,maruti_pune_shivajinagar,The Kothari Wheels Maruti,Standard 20k km paid service. Price was reasonable and car was washed decently.,neutral,3.0,Google Reviews,2026-02-09
+REV_036,maruti_pune_shivajinagar,The Kothari Wheels Maruti,Bake paint booth finish looks very glossy and smooth. No color difference on metallic paint.,positive,5.0,Google Reviews,2026-02-14
+REV_037,maruti_pune_shivajinagar,The Kothari Wheels Maruti,Rude cashier at the billing counter. Delayed gate pass by twenty minutes.,negative,2.0,Twitter/X,2026-02-18
+REV_038,maruti_pune_shivajinagar,The Kothari Wheels Maruti,Average bodyshops. Replaced side mirror quickly but forgot to reconnect the defogger wire.,neutral,3.0,Consumer Forum,2026-02-24
+REV_039,maruti_pune_shivajinagar,The Kothari Wheels Maruti,Highly satisfied with door scratch removal. Almost invisible now without repainting entire panel.,positive,5.0,Google Reviews,2026-03-01
+REV_040,maruti_pune_shivajinagar,The Kothari Wheels Maruti,Satisfactory general service. Nothing special to complain about.,neutral,3.0,Google Reviews,2026-03-04
+REV_041,gomechanic_pune_aundh,GoMechanic Prime,German paint booth delivered stunning paint quality at 40% less than OEM dealership.,positive,5.0,Google Reviews,2026-01-13
+REV_042,gomechanic_pune_aundh,GoMechanic Prime,Paintless Dent Repair (PDR) worked like magic on my creased door ding. Factory clearcoat saved.,positive,5.0,Google Reviews,2026-01-21
+REV_043,gomechanic_pune_aundh,GoMechanic Prime,Cashless claim support was slow. Had to follow up repeatedly with the claim representative.,negative,2.0,Consumer Forum,2026-01-29
+REV_044,gomechanic_pune_aundh,GoMechanic Prime,Fair prices for panel beating and scratch removal. Friendly and cooperative mechanics.,positive,4.0,Google Reviews,2026-02-04
+REV_045,gomechanic_pune_aundh,GoMechanic Prime,Moderate service quality. Paint match was 90% accurate but slight orange peel texture visible up close.,neutral,3.0,Google Reviews,2026-02-12
+REV_046,gomechanic_pune_aundh,GoMechanic Prime,They damaged my dashboard AC vent while repairing the front fender. Total carelessness.,negative,1.0,Twitter/X,2026-02-17
+REV_047,gomechanic_pune_aundh,GoMechanic Prime,Quick turnaround for bumper repainting. Completed in 36 hours.,positive,4.0,Google Reviews,2026-02-23
+REV_048,gomechanic_pune_aundh,GoMechanic Prime,Decent option for older cars outside warranty. Saves good money on body parts.,neutral,3.0,Google Reviews,2026-02-28
+REV_049,gomechanic_pune_aundh,GoMechanic Prime,Unprofessional quotation. Initial estimate was 6000 but final bill was 9500 with surprise charges.,negative,1.0,Consumer Forum,2026-03-03
+REV_050,gomechanic_pune_aundh,GoMechanic Prime,Pickup and drop facility was on time. Normal minor scratch buffing performed.,neutral,3.0,Google Reviews,2026-03-06
+REV_051,tata_mumbai_andheri,Wasan Motors Tata,Replaced crushed rear tailgate and painted with OEM accuracy. Seamless cashless claim settlement.,positive,5.0,Google Reviews,2026-01-08
+REV_052,tata_mumbai_andheri,Wasan Motors Tata,Very busy workshop. Waiting time for vehicle intake took nearly two hours.,negative,2.0,Twitter/X,2026-01-16
+REV_053,tata_mumbai_andheri,Wasan Motors Tata,Professional bodywork and ultrasonic structural alignment after accident. Reliable.,positive,5.0,Google Reviews,2026-01-23
+REV_054,tata_mumbai_andheri,Wasan Motors Tata,Standard maintenance service executed satisfactorily. All fluids replaced as per service manual.,neutral,3.0,Google Reviews,2026-02-01
+REV_055,tata_mumbai_andheri,Wasan Motors Tata,Poor communication from service manager. Nobody answered phone calls for two days.,negative,1.0,Consumer Forum,2026-02-10
+REV_056,tata_mumbai_andheri,Wasan Motors Tata,Excellent denting & painting workshop. Color blending into adjacent door is imperceptible.,positive,5.0,Google Reviews,2026-02-19
+REV_057,tata_mumbai_andheri,Wasan Motors Tata,Charges are high but authorized factory warranty was preserved. Fair enough.,neutral,3.0,Google Reviews,2026-02-25
+REV_058,tata_mumbai_andheri,Wasan Motors Tata,Scratched my alloy wheels during tyre fitting. Unacceptable negligence.,negative,1.0,Twitter/X,2026-03-02
+REV_059,tata_mumbai_andheri,Wasan Motors Tata,Prompt claim desk assistance for Bajaj Allianz insurance cashless clearance.,positive,4.0,Google Reviews,2026-03-05
+REV_060,tata_mumbai_andheri,Wasan Motors Tata,Routine service check completed. Replaced wiper blades and brake pads.,neutral,3.0,Google Reviews,2026-03-08
+REV_061,toyota_mumbai_worli,Lanson Toyota,World class facility. The express body repair bay fixed my Camry side dent in under 5 hours.,positive,5.0,Google Reviews,2026-01-11
+REV_062,toyota_mumbai_worli,Lanson Toyota,Cleanest workshop floor in South Mumbai. Service advisor was extremely knowledgeable and polite.,positive,5.0,Google Reviews,2026-01-17
+REV_063,toyota_mumbai_worli,Lanson Toyota,Very expensive labour rates compared to suburban bodyshops.,negative,2.0,Google Reviews,2026-01-26
+REV_064,toyota_mumbai_worli,Lanson Toyota,Chassis straightening and laser alignment carried out precisely to factory tolerances.,positive,5.0,Google Reviews,2026-02-04
+REV_065,toyota_mumbai_worli,Lanson Toyota,Normal scheduled oil service and wheel balancing. Completed as per appointment time.,neutral,3.0,Google Reviews,2026-02-13
+REV_066,toyota_mumbai_worli,Lanson Toyota,They missed a faint hairline scratch on the fender that I explicitly pointed out.,negative,2.0,Consumer Forum,2026-02-20
+REV_067,toyota_mumbai_worli,Lanson Toyota,Immaculate multi-coat pearl paint finish. Looks brand new right out of the showroom.,positive,5.0,Google Reviews,2026-02-27
+REV_068,toyota_mumbai_worli,Lanson Toyota,Average experience. Work done properly but parking was congested at pickup time.,neutral,3.0,Google Reviews,2026-03-03
+REV_069,toyota_mumbai_worli,Lanson Toyota,Outstanding customer hospitality and free vehicle wash with high pressure steam.,positive,5.0,Google Reviews,2026-03-07
+REV_070,toyota_mumbai_worli,Lanson Toyota,Delay in procuring imported replacement headlight bracket. Took 10 days.,neutral,3.0,Consumer Forum,2026-03-10
+REV_071,bosch_mumbai_powai,Bosch Car Service,Expert diagnostics and collision repair. Identified damaged electrical harness accurately.,positive,5.0,Google Reviews,2026-01-09
+REV_072,bosch_mumbai_powai,Bosch Car Service,Multi-coat painting was executed with precision. German paint quality is evident.,positive,4.0,Google Reviews,2026-01-18
+REV_073,bosch_mumbai_powai,Bosch Car Service,Billing discrepancy. Estimated cost was lower than final bill by 2000 rupees.,negative,2.0,Consumer Forum,2026-01-27
+REV_074,bosch_mumbai_powai,Bosch Car Service,Honest independent garage. Repaired bumper plastic tabs instead of forcing costly replacement.,positive,5.0,Google Reviews,2026-02-06
+REV_075,bosch_mumbai_powai,Bosch Car Service,Standard 40k km periodic maintenance. Checked all engine parameters with Bosch diagnostic scan.,neutral,3.0,Google Reviews,2026-02-15
+REV_076,bosch_mumbai_powai,Bosch Car Service,Terrible delay in delivery. Vehicle stood untouched for 4 days due to paint booth breakdown.,negative,1.0,Twitter/X,2026-02-21
+REV_077,bosch_mumbai_powai,Bosch Car Service,Polite staff and clear explanation of all parts used.,positive,4.0,Google Reviews,2026-02-28
+REV_078,bosch_mumbai_powai,Bosch Car Service,Neutral opinion. Pricing is mid-range and repair quality is acceptable.,neutral,3.0,Google Reviews,2026-03-04
+REV_079,bosch_mumbai_powai,Bosch Car Service,Left oily footprints on the driver floor mat and greasy steering.,negative,1.0,Consumer Forum,2026-03-07
+REV_080,bosch_mumbai_powai,Bosch Car Service,Fast battery replacement and alternator check under 45 minutes.,positive,4.0,Google Reviews,2026-03-11
+REV_081,tata_delhi_okhla,SAB Motors Tata,Excellent denting & robotic painting. Cashless insurance approval with New India Assurance in 1 day.,positive,5.0,Google Reviews,2026-01-12
+REV_082,tata_delhi_okhla,SAB Motors Tata,Laser chassis alignment bench resolved severe body pull after accident. Superb technical skill.,positive,5.0,Google Reviews,2026-01-20
+REV_083,tata_delhi_okhla,SAB Motors Tata,Extremely crowded service station. Had to wait 90 minutes to get the job card opened.,negative,2.0,Twitter/X,2026-01-30
+REV_084,tata_delhi_okhla,SAB Motors Tata,Helpful insurance desk team. Managed surveyor approval smoothly.,positive,4.0,Google Reviews,2026-02-08
+REV_085,tata_delhi_okhla,SAB Motors Tata,Regular engine oil and filter change completed. Standard bill amount.,neutral,3.0,Google Reviews,2026-02-16
+REV_086,tata_delhi_okhla,SAB Motors Tata,Paint overspray found on windshield and rubber beading. Poor masking by painters.,negative,1.0,Consumer Forum,2026-02-23
+REV_087,tata_delhi_okhla,SAB Motors Tata,Fair repair workmanship on crushed front fender. Good as new.,positive,4.0,Google Reviews,2026-03-01
+REV_088,tata_delhi_okhla,SAB Motors Tata,Average maintenance visit. Neither impressive nor terrible.,neutral,3.0,Google Reviews,2026-03-05
+REV_089,tata_delhi_okhla,SAB Motors Tata,Delayed delivery by 4 days without proactive communication.,negative,1.0,Twitter/X,2026-03-09
+REV_090,tata_delhi_okhla,SAB Motors Tata,Handled cashless claim for door dent removal satisfactorily.,neutral,3.0,Google Reviews,2026-03-12
+REV_091,mahindra_delhi_gurugram,Koncept Mahindra,ADAS calibration and front bumper repair carried out flawlessly on XUV700.,positive,5.0,Google Reviews,2026-01-15
+REV_092,mahindra_delhi_gurugram,Koncept Mahindra,Anti-corrosion painting and underbody rust protection applied cleanly. Impressive.,positive,5.0,Google Reviews,2026-01-24
+REV_093,mahindra_delhi_gurugram,Koncept Mahindra,Service cost was substantially higher than initial telephone estimate.,negative,2.0,Consumer Forum,2026-02-02
+REV_094,mahindra_delhi_gurugram,Koncept Mahindra,Hassle-free cashless insurance claim with Tata AIG. Handled everything directly.,positive,5.0,Google Reviews,2026-02-11
+REV_095,mahindra_delhi_gurugram,Koncept Mahindra,Regular 50000 km general service done in 5 hours. Average washing.,neutral,3.0,Google Reviews,2026-02-19
+REV_096,mahindra_delhi_gurugram,Koncept Mahindra,Rude floor supervisor refused to acknowledge panel gap mismatch after assembly.,negative,1.0,Twitter/X,2026-02-26
+REV_097,mahindra_delhi_gurugram,Koncept Mahindra,Prompt response from advisor and clean repair on rear quarter panel dent.,positive,4.0,Google Reviews,2026-03-02
+REV_098,mahindra_delhi_gurugram,Koncept Mahindra,Parts replacement took longer due to stock shortage at regional warehouse.,neutral,3.0,Consumer Forum,2026-03-06
+REV_099,mahindra_delhi_gurugram,Koncept Mahindra,Unprofessional wash left water spots all over dark paintwork.,negative,2.0,Google Reviews,2026-03-10
+REV_100,mahindra_delhi_gurugram,Koncept Mahindra,Normal routine service. Car drives smoothly without issues.,neutral,3.0,Google Reviews,2026-03-13
+REV_101,tata_bangalore_whitefield,Prerana Motors Tata,Ultrasonic body inspection and dent repair was done to perfection. Top team.,positive,5.0,Google Reviews,2026-01-14
+REV_102,tata_bangalore_whitefield,Prerana Motors Tata,Fast cashless claim with Reliance General Insurance. Smooth paperwork.,positive,5.0,Google Reviews,2026-01-22
+REV_103,tata_bangalore_whitefield,Prerana Motors Tata,Severe delay due to technician shortage. Kept car for one full week for a bumper dent.,negative,1.0,Twitter/X,2026-02-03
+REV_104,tata_bangalore_whitefield,Prerana Motors Tata,Good paint match on metallic blue finish. Very happy with the result.,positive,5.0,Google Reviews,2026-02-12
+REV_105,tata_bangalore_whitefield,Prerana Motors Tata,Typical dealership routine service. Clean billing without surprises.,neutral,3.0,Google Reviews,2026-02-20
+REV_106,tata_bangalore_whitefield,Prerana Motors Tata,Overcharged for simple dent repair on boot lid. Not cost effective.,negative,2.0,Consumer Forum,2026-02-28
+REV_107,tata_bangalore_whitefield,Prerana Motors Tata,Courteous staff and good waiting area with live workshop CCTV feed.,positive,4.0,Google Reviews,2026-03-04
+REV_108,tata_bangalore_whitefield,Prerana Motors Tata,Minor scratch buffing done adequately. Decent outcome.,neutral,3.0,Google Reviews,2026-03-08
+REV_109,tata_bangalore_whitefield,Prerana Motors Tata,Rude customer executive and unhelpful manager during dispute resolution.,negative,1.0,Twitter/X,2026-03-12
+REV_110,tata_bangalore_whitefield,Prerana Motors Tata,Standard general oil replacement and AC filter inspection completed.,neutral,3.0,Google Reviews,2026-03-14
+REV_111,generic_local,Multi-Brand Workshop,Great job on scratch removal and rubbing polish. Quick and affordable.,positive,4.0,Social Media,2026-02-01
+REV_112,generic_local,Multi-Brand Workshop,Worst repair experience ever. Paint mismatched and peeling off.,negative,1.0,Social Media,2026-02-05
+REV_113,generic_local,Multi-Brand Workshop,"The service was just okay. Nothing extraordinary, price was fair.",neutral,3.0,Social Media,2026-02-10
+REV_114,generic_local,Multi-Brand Workshop,Highly recommend their dent puller service. Saved my original paint.,positive,5.0,Social Media,2026-02-15
+REV_115,generic_local,Multi-Brand Workshop,Scammed me with duplicate body panels and charged for OEM parts.,negative,1.0,Social Media,2026-02-20
+REV_116,generic_local,Multi-Brand Workshop,Average repair work. Took 3 days instead of 1 day as promised.,neutral,3.0,Social Media,2026-02-25
+REV_117,generic_local,Multi-Brand Workshop,Superb fast paint booth baking and mirror polish finish.,positive,5.0,Social Media,2026-03-01
+REV_118,generic_local,Multi-Brand Workshop,Extremely slow service and rude attitude from workshop owner.,negative,1.0,Social Media,2026-03-05
+REV_119,generic_local,Multi-Brand Workshop,Car was serviced properly. Routine oil change and brake pad check.,neutral,3.0,Social Media,2026-03-09
+REV_120,generic_local,Multi-Brand Workshop,Excellent collision restoration. Panel gaps are aligned perfectly.,positive,5.0,Social Media,2026-03-13

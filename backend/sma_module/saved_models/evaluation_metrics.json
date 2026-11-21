@@ -1,0 +1,58 @@
+{
+  "modelName": "TF-IDF + Logistic Regression (Multinomial)",
+  "datasetSize": 120,
+  "trainSamples": 96,
+  "testSamples": 24,
+  "accuracy": 0.8333,
+  "macroPrecision": 0.85,
+  "macroRecall": 0.8238,
+  "macroF1Score": 0.8283,
+  "weightedF1Score": 0.827,
+  "classes": [
+    "negative",
+    "neutral",
+    "positive"
+  ],
+  "perClassMetrics": {
+    "negative": {
+      "precision": 0.8,
+      "recall": 0.5714,
+      "f1Score": 0.6667,
+      "testSupport": 7
+    },
+    "neutral": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1Score": 1.0,
+      "testSupport": 7
+    },
+    "positive": {
+      "precision": 0.75,
+      "recall": 0.9,
+      "f1Score": 0.8182,
+      "testSupport": 10
+    }
+  },
+  "confusionMatrix": [
+    [
+      4,
+      0,
+      3
+    ],
+    [
+      0,
+      7,
+      0
+    ],
+    [
+      1,
+      0,
+      9
+    ]
+  ],
+  "hyperparameters": {
+    "vectorizer": "TF-IDF (1-2 ngrams, sublinear_tf=True)",
+    "classifier": "LogisticRegression(C=1.5, class_weight='balanced')",
+    "testSplit": 0.2
+  }
+}
