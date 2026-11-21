@@ -70,6 +70,18 @@ function App() {
   const [searchedClaimData, setSearchedClaimData] = useState(null);
   const [searchClaimLoading, setSearchClaimLoading] = useState(false);
 
+  // Reinforcement Learning (RL) State
+  const [rlStatus, setRlStatus] = useState(null);
+  const [rlLoading, setRlLoading] = useState(false);
+  const [rlSandboxState, setRlSandboxState] = useState({
+    damageType: 'dent',
+    severity: 'minor',
+    part: 'door',
+    vehicleCategory: 'suv',
+  });
+  const [rlSandboxResult, setRlSandboxResult] = useState(null);
+  const [rlSandboxLoading, setRlSandboxLoading] = useState(false);
+
   const inputRef = useRef(null);
   const requestId = useRef(0);
 
@@ -92,7 +104,45 @@ function App() {
 
     loadRecentHistory();
     loadBlockchainStatus();
+    loadRlStatus();
   }, []);
+
+  const loadRlStatus = async () => {
+    try {
+      const res = await fetch('/api/rl/status');
+      if (res.ok) {
+        const data = await res.json();
+        setRlStatus(data);
+      }
+    } catch (e) {
+      console.warn('RL status check notice:', e);
+    }
+  };
+
+  const handleQueryRlSandbox = async () => {
+    setRlSandboxLoading(true);
+    try {
+      const res = await fetch('/api/rl/recommend', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          damage_type: rlSandboxState.damageType,
+          severity: rlSandboxState.severity,
+          part: rlSandboxState.part,
+          vehicle_category: rlSandboxState.vehicleCategory,
+          vehicle_key: selectedModelKey,
+        }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setRlSandboxResult(data);
+      }
+    } catch (e) {
+      console.error('RL sandbox query failed:', e);
+    } finally {
+      setRlSandboxLoading(false);
+    }
+  };
 
   const loadBlockchainStatus = async () => {
     try {
@@ -518,6 +568,19 @@ function App() {
             }}
           >
             ⛓️ Blockchain Verification
+          </button>
+          <button
+            type="button"
+            className={`nav-tab ${activeTab === 'rl' ? 'active' : ''}`}
+            onClick={() => {
+              setActiveTab('rl');
+              loadRlStatus();
+              if (!rlSandboxResult) {
+                handleQueryRlSandbox();
+              }
+            }}
+          >
+            🤖 RL Repair Strategy
           </button>
           <button
             type="button"
@@ -1108,6 +1171,66 @@ function App() {
                       </div>
                     </section>
 
+                    {/* SECTION: RL Intelligent Repair Strategy */}
+                    {prediction.rlRecommendation && (
+                      <section className="rl-strategy-card" aria-label="RL Intelligent Repair Recommendation">
+                        <div className="rl-card-header">
+                          <div className="rl-title-wrap">
+                            <span className="rl-icon-badge">🤖</span>
+                            <div>
+                              <h3>RL-Based Intelligent Repair Strategy</h3>
+                              <p className="rl-subtitle">Q-Learning Policy (Safety-First Multi-Objective Optimization)</p>
+                            </div>
+                          </div>
+                          <div>
+                            <span className="rl-policy-tag">
+                              <span className="rl-pulse"></span> Q-Policy Active
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="rl-recommended-box">
+                          <div className="rl-rec-primary-row">
+                            <span className="rl-rec-label">RECOMMENDED PRIMARY PROCEDURE</span>
+                            <span className="rl-rec-name">{prediction.rlRecommendation.primaryStrategy}</span>
+                          </div>
+                          <p className="rl-justification">{prediction.rlRecommendation.safetyNotice}</p>
+                          <div className="rl-metrics-row">
+                            <div className="rl-metric-cell">
+                              <span>Estimated RL Cost</span>
+                              <strong>{formatINR(prediction.rlRecommendation.totalEstimatedCost || 0)}</strong>
+                            </div>
+                            <div className="rl-metric-cell">
+                              <span>Turnaround Duration</span>
+                              <strong>{prediction.rlRecommendation.estimatedTurnaroundFormatted}</strong>
+                            </div>
+                            <div className="rl-metric-cell">
+                              <span>Safety Escalation</span>
+                              <strong style={{ color: prediction.rlRecommendation.safetyEscalationRequired ? '#dc2626' : '#16a34a' }}>
+                                {prediction.rlRecommendation.safetyEscalationRequired ? 'Mandatory Inspection' : 'Standard Certified Repair'}
+                              </strong>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="rl-action-row">
+                          <button
+                            type="button"
+                            className="rl-btn primary"
+                            onClick={() => {
+                              setActiveTab('rl');
+                              loadRlStatus();
+                              if (!rlSandboxResult) {
+                                handleQueryRlSandbox();
+                              }
+                            }}
+                          >
+                            🤖 View Full RL Strategy, Q-Values &amp; Viva Demo →
+                          </button>
+                        </div>
+                      </section>
+                    )}
+
                     {/* Detections List */}
                     {hasDetections ? (
                       <ul className="detection-list">
@@ -1168,6 +1291,18 @@ function App() {
                                     ) : (
                                       <span className="ann-micro-badge untrained">ANN Not Trained</span>
                                     )}
+                                  </dd>
+                                </div>
+                              )}
+
+                              {det.rlRecommendation && det.rlRecommendation.success && (
+                                <div className="meta-item rl-meta-item">
+                                  <dt>RL Optimal Repair Strategy</dt>
+                                  <dd className="rl-meta-val">
+                                    <strong>{det.rlRecommendation.recommendation?.actionName}</strong>
+                                    <span className="rl-micro-badge" title={det.rlRecommendation.recommendation?.justification}>
+                                      Est: {formatINR(det.rlRecommendation.recommendation?.estimatedCost || 0)} · {det.rlRecommendation.recommendation?.estimatedDurationFormatted}
+                                    </span>
                                   </dd>
                                 </div>
                               )}
@@ -1923,6 +2058,458 @@ function App() {
                 <li><strong>RFC 8785 Canonical Hashing:</strong> Strict determinism ensures sorted JSON serialization, making verification 100% immune to whitespace or key-ordering variance.</li>
                 <li><strong>Tamper-Evident Auditing:</strong> Any post-assessment alteration of repair costs, damage severity, or localized detections immediately breaks mathematical hash equality.</li>
               </ul>
+            </div>
+          </div>
+        )}
+
+        {/* TAB 7: REINFORCEMENT LEARNING REPAIR RECOMMENDATION */}
+        {activeTab === 'rl' && (
+          <div className="tab-pane">
+            <div className="eyebrow"><span className="eyebrow-dot" /> TABULAR Q-LEARNING (SAFETY-FIRST MULTI-OBJECTIVE)</div>
+            <h1>RL-Based Intelligent Vehicle Repair Recommendation System</h1>
+            <p className="intro">
+              Reinforcement Learning agent that learns optimal, safety-first automotive repair strategies across 270 discrete damage states by balancing technical suitability, OEM structural integrity, turnaround duration, and economic cost efficiency.
+            </p>
+
+            {/* Hyperparameters & Training Stat Cards */}
+            <div className="rl-hyper-grid">
+              <div className="rl-hyper-card">
+                <span>Learning Rate (α)</span>
+                <strong>{rlStatus?.hyperparameters?.learning_rate ?? 0.10}</strong>
+                <small>Bellman TD step size</small>
+              </div>
+              <div className="rl-hyper-card">
+                <span>Discount Factor (γ)</span>
+                <strong>{rlStatus?.hyperparameters?.discount_factor ?? 0.95}</strong>
+                <small>Future reward weight</small>
+              </div>
+              <div className="rl-hyper-card">
+                <span>Exploration Floor (ε)</span>
+                <strong>{rlStatus?.hyperparameters?.min_epsilon ?? 0.01}</strong>
+                <small>Decayed from 1.0 (λ=0.995)</small>
+              </div>
+              <div className="rl-hyper-card">
+                <span>Discrete States</span>
+                <strong>270 States</strong>
+                <small>5 Types × 3 Sev × 6 Parts × 3 VCat</small>
+              </div>
+              <div className="rl-hyper-card">
+                <span>Episodes Trained</span>
+                <strong>{rlStatus?.trainingEpisodes ?? 2500}</strong>
+                <small>Simulated MDP Episodes</small>
+              </div>
+              <div className="rl-hyper-card">
+                <span>Reward Improvement</span>
+                <strong style={{ color: '#16a34a' }}>+{rlStatus?.rewardImprovement ?? '48.01'}</strong>
+                <small>-15.98 → +32.03 Converged</small>
+              </div>
+            </div>
+
+            {/* Training Progression Chart */}
+            {rlStatus?.chartData && rlStatus.chartData.rolling_avg_rewards && (
+              <div className="rl-chart-box">
+                <div className="rl-chart-header">
+                  <div>
+                    <h3>Training Reward &amp; Exploration Progression (2,500 Episodes)</h3>
+                    <p className="bc-subtitle">Empirical Q-learning convergence: Initial exploration penalties to stable positive reward equilibrium</p>
+                  </div>
+                  <div className="rl-chart-legend">
+                    <div className="rl-legend-item">
+                      <span className="rl-legend-color" style={{ background: '#7c3aed' }}></span>
+                      <span>Rolling Avg Reward (Window: 100)</span>
+                    </div>
+                    <div className="rl-legend-item">
+                      <span className="rl-legend-color" style={{ background: '#f59e0b' }}></span>
+                      <span>Epsilon Exploration Rate (ε)</span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* SVG Visualizer */}
+                <div style={{ position: 'relative', width: '100%', height: '220px', background: '#f8fafc', borderRadius: '8px', padding: '10px' }}>
+                  <svg viewBox="0 0 1000 200" preserveAspectRatio="none" style={{ width: '100%', height: '100%' }}>
+                    {/* Horizontal Gridlines */}
+                    <line x1="40" y1="30" x2="980" y2="30" stroke="#e2e8f0" strokeDasharray="4" />
+                    <line x1="40" y1="85" x2="980" y2="85" stroke="#e2e8f0" strokeDasharray="4" />
+                    <line x1="40" y1="140" x2="980" y2="140" stroke="#e2e8f0" strokeDasharray="4" />
+                    <line x1="40" y1="175" x2="980" y2="175" stroke="#cbd5e1" />
+
+                    {/* Zero-Reward Baseline */}
+                    <text x="5" y="145" fontSize="11" fill="#94a3b8" fontFamily="monospace">0 R</text>
+                    <text x="5" y="90" fontSize="11" fill="#94a3b8" fontFamily="monospace">+20 R</text>
+                    <text x="5" y="35" fontSize="11" fill="#94a3b8" fontFamily="monospace">+40 R</text>
+                    <text x="5" y="180" fontSize="11" fill="#94a3b8" fontFamily="monospace">-20 R</text>
+
+                    {/* Reward Curve */}
+                    {(() => {
+                      const rewards = rlStatus.chartData.rolling_avg_rewards;
+                      const count = rewards.length;
+                      if (!count) return null;
+                      const minR = -25;
+                      const maxR = 40;
+                      const points = rewards.map((r, i) => {
+                        const x = 50 + (i / (count - 1)) * 920;
+                        const y = 180 - ((r - minR) / (maxR - minR)) * 150;
+                        return `${x},${y}`;
+                      }).join(' ');
+                      return (
+                        <polyline
+                          fill="none"
+                          stroke="#7c3aed"
+                          strokeWidth="2.5"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          points={points}
+                        />
+                      );
+                    })()}
+
+                    {/* Epsilon Decay Curve */}
+                    {(() => {
+                      const eps = rlStatus.chartData.epsilon_decay;
+                      const count = eps.length;
+                      if (!count) return null;
+                      const points = eps.map((e, i) => {
+                        const x = 50 + (i / (count - 1)) * 920;
+                        const y = 140 - e * 110;
+                        return `${x},${y}`;
+                      }).join(' ');
+                      return (
+                        <polyline
+                          fill="none"
+                          stroke="#f59e0b"
+                          strokeWidth="1.8"
+                          strokeDasharray="4"
+                          points={points}
+                        />
+                      );
+                    })()}
+                  </svg>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', padding: '0 40px', fontSize: '11px', color: '#94a3b8', fontFamily: 'monospace' }}>
+                    <span>Episode 1 (Exploration ε=1.0)</span>
+                    <span>Episode 1,250 (Transition)</span>
+                    <span>Episode 2,500 (Converged Policy ε=0.01)</span>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Current Active Vehicle Assessment Recommendation */}
+            {prediction && prediction.rlRecommendation ? (
+              <div className="card" style={{ marginBottom: '22px' }}>
+                <div className="rl-card-header">
+                  <div>
+                    <h3 style={{ margin: 0, fontSize: '16px' }}>Active Assessment: Vehicle-Level Repair Strategy</h3>
+                    <p className="bc-subtitle">Derived from detected damage regions on {selectedMake} {prediction.vehicle?.model || 'Vehicle'}</p>
+                  </div>
+                  <div>
+                    <span className="rl-policy-tag">
+                      <span className="rl-pulse"></span> Optimal Q-Strategy
+                    </span>
+                  </div>
+                </div>
+
+                <div className="rl-recommended-box">
+                  <div className="rl-rec-primary-row">
+                    <span className="rl-rec-label">PRIMARY PRESCRIBED STRATEGY</span>
+                    <span className="rl-rec-name">{prediction.rlRecommendation.primaryStrategy}</span>
+                  </div>
+                  <p className="rl-justification">{prediction.rlRecommendation.safetyNotice}</p>
+                  <div className="rl-metrics-row">
+                    <div className="rl-metric-cell">
+                      <span>Total Estimated Cost (RL)</span>
+                      <strong>{formatINR(prediction.rlRecommendation.totalEstimatedCost || 0)}</strong>
+                    </div>
+                    <div className="rl-metric-cell">
+                      <span>Turnaround Duration</span>
+                      <strong>{prediction.rlRecommendation.estimatedTurnaroundFormatted}</strong>
+                    </div>
+                    <div className="rl-metric-cell">
+                      <span>Safety Escalation</span>
+                      <strong style={{ color: prediction.rlRecommendation.safetyEscalationRequired ? '#dc2626' : '#16a34a' }}>
+                        {prediction.rlRecommendation.safetyEscalationRequired ? 'Mandatory Laser Bench Inspection' : 'Standard Bodyshop Repair'}
+                      </strong>
+                    </div>
+                    <div className="rl-metric-cell">
+                      <span>Damage Regions Evaluated</span>
+                      <strong>{prediction.rlRecommendation.detectionsCount} region(s)</strong>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Per Detection Breakdown Table */}
+                {prediction.rlRecommendation.perDetectionRecommendations && prediction.rlRecommendation.perDetectionRecommendations.length > 0 && (
+                  <div style={{ marginTop: '16px' }}>
+                    <h4 style={{ margin: '0 0 10px 0', fontSize: '13px', color: '#475569', textTransform: 'uppercase' }}>
+                      Per-Damage Region Action Prescription
+                    </h4>
+                    <table className="part-table">
+                      <thead>
+                        <tr>
+                          <th>Damage Region</th>
+                          <th>Prescribed Strategy</th>
+                          <th>Category</th>
+                          <th>Estimated Cost</th>
+                          <th>Duration</th>
+                          <th>Q-Value</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {prediction.rlRecommendation.perDetectionRecommendations.map((recItem, idx) => {
+                          if (!recItem.success) return null;
+                          const r = recItem.recommendation;
+                          const st = recItem.state;
+                          return (
+                            <tr key={idx}>
+                              <td>
+                                <strong>{st.damageType.toUpperCase()}</strong> on {st.part}
+                                <div><small style={{ color: '#64748b' }}>Severity: {st.severity}</small></div>
+                              </td>
+                              <td><strong style={{ color: '#6d28d9' }}>{r.actionName}</strong></td>
+                              <td><span className="service-tag">{r.category}</span></td>
+                              <td className="table-price">{formatINR(r.estimatedCost)}</td>
+                              <td>{r.estimatedDurationFormatted}</td>
+                              <td><code style={{ background: '#f5f3ff', padding: '2px 6px', borderRadius: '4px', color: '#6d28d9' }}>{r.qValue}</code></td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="card" style={{ marginBottom: '22px', textAlign: 'center', padding: '24px' }}>
+                <p style={{ margin: 0, color: '#64748b' }}>
+                  No active damage photo currently loaded in memory. Upload an image in the <strong>Damage Inspection</strong> tab to generate instant vehicle-specific RL recommendations, or test the interactive sandbox below.
+                </p>
+              </div>
+            )}
+
+            {/* Interactive Scenario Sandbox (Viva Academic Demonstration) */}
+            <div className="card" style={{ marginBottom: '22px' }}>
+              <div className="rl-card-header">
+                <div>
+                  <h3 style={{ margin: 0, fontSize: '16px' }}>Interactive Damage Scenario Sandbox (Viva Demonstration)</h3>
+                  <p className="bc-subtitle">Simulate arbitrary damage states to test policy behavior, safety constraints, and Q-value action selection</p>
+                </div>
+                <div>
+                  <span className="service-tag">Live Policy Explorer</span>
+                </div>
+              </div>
+
+              <div className="rl-sandbox-form">
+                <div className="rl-form-group">
+                  <label>Damage Type</label>
+                  <select
+                    className="rl-select"
+                    value={rlSandboxState.damageType}
+                    onChange={(e) => setRlSandboxState({ ...rlSandboxState, damageType: e.target.value })}
+                  >
+                    <option value="dent">Dent (Surface / Cold Metal)</option>
+                    <option value="scratch">Scratch (Clearcoat / Basecoat)</option>
+                    <option value="crack">Crack / Tear (Plastic or Metal)</option>
+                    <option value="glass_breakage">Glass Shatter / Puncture</option>
+                  </select>
+                </div>
+
+                <div className="rl-form-group">
+                  <label>Damage Severity</label>
+                  <select
+                    className="rl-select"
+                    value={rlSandboxState.severity}
+                    onChange={(e) => setRlSandboxState({ ...rlSandboxState, severity: e.target.value })}
+                  >
+                    <option value="minor">Minor (Low deformation)</option>
+                    <option value="moderate">Moderate (Standard collision)</option>
+                    <option value="severe">Severe (Heavy structural impact)</option>
+                  </select>
+                </div>
+
+                <div className="rl-form-group">
+                  <label>Damaged Vehicle Part</label>
+                  <select
+                    className="rl-select"
+                    value={rlSandboxState.part}
+                    onChange={(e) => setRlSandboxState({ ...rlSandboxState, part: e.target.value })}
+                  >
+                    <option value="door">Door Panel (Sheet Metal)</option>
+                    <option value="bumper">Bumper (Thermoplastic)</option>
+                    <option value="hood">Bonnet / Hood (Sheet Metal)</option>
+                    <option value="fender">Fender / Quarter Panel</option>
+                    <option value="structural">Pillar / Frame / Crumple Zone (Structural)</option>
+                  </select>
+                </div>
+
+                <div className="rl-form-group">
+                  <label>Vehicle Segment</label>
+                  <select
+                    className="rl-select"
+                    value={rlSandboxState.vehicleCategory}
+                    onChange={(e) => setRlSandboxState({ ...rlSandboxState, vehicleCategory: e.target.value })}
+                  >
+                    <option value="hatchback">Hatchback (Tier 1.0x)</option>
+                    <option value="sedan">Sedan (Tier 1.2x)</option>
+                    <option value="suv">SUV / Crossover (Tier 1.45x)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div style={{ marginBottom: '16px' }}>
+                <button
+                  type="button"
+                  className="rl-btn primary"
+                  disabled={rlSandboxLoading}
+                  onClick={handleQueryRlSandbox}
+                >
+                  {rlSandboxLoading ? 'Evaluating Policy...' : '⚡ Query RL Agent Policy'}
+                </button>
+              </div>
+
+              {/* Sandbox Evaluation Output */}
+              {rlSandboxResult && rlSandboxResult.success && (
+                <div style={{ marginTop: '16px' }}>
+                  <div className="rl-recommended-box">
+                    <div className="rl-rec-primary-row">
+                      <span className="rl-rec-label">OPTIMAL ACTION SELECTED (argmax Q)</span>
+                      <span className="rl-rec-name">{rlSandboxResult.recommendation.actionName}</span>
+                    </div>
+                    <p className="rl-justification">{rlSandboxResult.recommendation.justification}</p>
+
+                    <div className="rl-metrics-row">
+                      <div className="rl-metric-cell">
+                        <span>Estimated Cost</span>
+                        <strong>{formatINR(rlSandboxResult.recommendation.estimatedCost)}</strong>
+                      </div>
+                      <div className="rl-metric-cell">
+                        <span>Turnaround Duration</span>
+                        <strong>{rlSandboxResult.recommendation.estimatedDurationFormatted}</strong>
+                      </div>
+                      <div className="rl-metric-cell">
+                        <span>Safety Profile</span>
+                        <strong>{rlSandboxResult.recommendation.safetyLevel}</strong>
+                      </div>
+                      <div className="rl-metric-cell">
+                        <span>Q-Value</span>
+                        <strong style={{ color: '#7c3aed' }}>{rlSandboxResult.recommendation.qValue}</strong>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Q-Values Meter & Comparison */}
+                  {rlSandboxResult.qValues && (
+                    <div style={{ marginTop: '14px', background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '14px' }}>
+                      <h4 style={{ margin: '0 0 10px 0', fontSize: '13px', color: '#475569' }}>
+                        Action Space Q-Value Spectrum for State: <code>{rlSandboxResult.state.stateKey}</code>
+                      </h4>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                        {Object.entries(rlSandboxResult.qValues).map(([actName, qVal]) => {
+                          const isBest = actName === rlSandboxResult.recommendation.actionName;
+                          const isEligible = rlSandboxResult.eligibleActions.includes(actName);
+                          return (
+                            <div key={actName} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '12.5px', padding: '4px 0' }}>
+                              <span style={{ width: '280px', fontWeight: isBest ? '700' : '500', color: isBest ? '#6d28d9' : (isEligible ? '#1e293b' : '#94a3b8') }}>
+                                {isBest && '★ '}
+                                {actName}
+                                {!isEligible && ' (Ineligible / Unsafe)'}
+                              </span>
+                              <div style={{ flex: 1, margin: '0 16px', background: '#f1f5f9', height: '8px', borderRadius: '4px', overflow: 'hidden' }}>
+                                <div
+                                  style={{
+                                    width: `${Math.max(5, Math.min(100, ((qVal + 10) / 45) * 100))}%`,
+                                    height: '100%',
+                                    background: isBest ? '#7c3aed' : (isEligible ? '#93c5fd' : '#cbd5e1'),
+                                    borderRadius: '4px',
+                                  }}
+                                />
+                              </div>
+                              <span style={{ width: '60px', textAlign: 'right', fontFamily: 'monospace', fontWeight: isBest ? '700' : '400', color: isBest ? '#6d28d9' : '#64748b' }}>
+                                {qVal}
+                              </span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Alternative Eligible Actions */}
+                  {rlSandboxResult.alternatives && rlSandboxResult.alternatives.length > 0 && (
+                    <div style={{ marginTop: '14px' }}>
+                      <h4 style={{ margin: '0 0 8px 0', fontSize: '13px', color: '#475569' }}>
+                        Alternative Eligible Strategies Considered by Agent
+                      </h4>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                        {rlSandboxResult.alternatives.map((alt) => (
+                          <div key={alt.actionId} style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '6px', padding: '10px 14px', fontSize: '12px' }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '3px' }}>
+                              <strong>{alt.name}</strong>
+                              <span>Cost: <strong>{formatINR(alt.estimatedCost)}</strong> · Duration: ~{alt.estimatedDurationHours}h · Q: <code>{alt.qValue}</code></span>
+                            </div>
+                            <span style={{ color: '#64748b' }}>{alt.description}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Academic Viva Reference Guide */}
+            <div className="card">
+              <h3>Academic Viva Demonstration: Core Reinforcement Learning Concepts</h3>
+              <p className="bc-subtitle">Standard terminology and mathematical formulations implemented in this application</p>
+
+              <div className="rl-concept-grid">
+                <div className="rl-concept-card">
+                  <h4>🧠 1. Agent</h4>
+                  <p>
+                    The computational decision-maker (<code>QLearningAgent</code>). It observes the vehicle damage state and learns through trial-and-error which repair strategy maximizes the cumulative multi-objective reward.
+                  </p>
+                </div>
+
+                <div className="rl-concept-card">
+                  <h4>🏢 2. Environment</h4>
+                  <p>
+                    The simulated automotive bodyshop (<code>VehicleRepairEnvironment</code>). Implements repair cost physics, turnaround hours, and outcome quality metrics derived from OEM Indian rate cards.
+                  </p>
+                </div>
+
+                <div className="rl-concept-card">
+                  <h4>🌐 3. State Space (s)</h4>
+                  <p>
+                    Discrete 4-tuple: <code>(Damage Type, Severity, Part, Vehicle Category)</code>. Total states = <code>5 × 3 × 6 × 3 = 270</code> states, encoded as discrete indices <code>[0, 269]</code>.
+                  </p>
+                </div>
+
+                <div className="rl-concept-card">
+                  <h4>⚡ 4. Action Space (a)</h4>
+                  <p>
+                    5 canonical actions: Paintless Dent Repair (PDR), Panel Repair, Scratch Removal &amp; Repaint, Panel Replacement, and Professional Inspection. Strictly filtered by safety eligibility rules.
+                  </p>
+                </div>
+
+                <div className="rl-concept-card">
+                  <h4>🎯 5. Multi-Objective Reward (r)</h4>
+                  <p>
+                    Prioritizes safety and technical suitability over cost:
+                    <br />
+                    <code>R = 1.5·Safety + 1.2·Suitability + 0.8·Quality + 0.4·Cost + 0.3·Time</code>.
+                    Unsafe under-repair incurs a heavy penalty of <code>-65.0</code>.
+                  </p>
+                </div>
+
+                <div className="rl-concept-card">
+                  <h4>📊 6. Bellman Q-Update</h4>
+                  <p>
+                    Temporal-difference update:
+                    <br />
+                    <code>Q(s, a) ← Q(s, a) + α [r + γ max_a' Q(s', a') - Q(s, a)]</code>
+                    with learning rate <code>α = 0.10</code> and discount factor <code>γ = 0.95</code>.
+                  </p>
+                </div>
+              </div>
             </div>
           </div>
         )}

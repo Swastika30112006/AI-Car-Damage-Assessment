@@ -39,6 +39,9 @@ from backend.vehicle_recognizer import VehicleRecognitionEngine
 from backend.vehicles_catalog import VEHICLE_CATALOG, get_vehicle_info, list_supported_vehicles
 from backend.ann_module.predict import ANNDamagePredictor, get_ann_predictor
 from backend.ann_module.train import run_training_pipeline
+from backend.rl_module.predict import get_rl_agent, predict_detection_repair_strategy, predict_overall_repair_strategy
+from backend.rl_module.agent import RepairRecommendationAgent
+from backend.rl_module.train import train_q_learning_agent
 
 import sys
 from datetime import datetime
@@ -103,6 +106,7 @@ async def lifespan(app: FastAPI):
     app.state.component_mapper = ComponentDamageMapper()
     app.state.vehicle_recognizer = VehicleRecognitionEngine()
     app.state.ann_predictor = get_ann_predictor()
+    app.state.rl_agent = get_rl_agent()
     app.state.engine_type = "cv_fallback"
 
     # Initialize Blockchain Claim Verification
@@ -213,6 +217,14 @@ class ANNPredictRequest(BaseModel):
     segment_cost_tier: Optional[float] = Field(1.35, example=1.35)
     hourly_labor_rate: Optional[float] = Field(700.0, example=700.0)
     part_baseline_price: Optional[float] = Field(6800.0, example=6800.0)
+
+
+class RLRecommendRequest(BaseModel):
+    damage_type: str = Field("dent", example="dent")
+    severity: str = Field("Moderate", example="Moderate")
+    part: str = Field("door", example="door")
+    vehicle_category: Optional[str] = Field("suv", example="suv")
+    vehicle_key: Optional[str] = Field(None, example="tata_nexon")
 
 
 # ---------------------------------------------------------
@@ -616,6 +628,12 @@ async def predict_damage(
         vehicle_year=vehicle_year,
     )
 
+    # 5c. Reinforcement Learning (RL) Intelligent Repair Recommendation
+    for d in processed_detections:
+        d["rlRecommendation"] = predict_detection_repair_strategy(d, veh_info)
+
+    rl_overall = predict_overall_repair_strategy(processed_detections, veh_info, ann_overall)
+
     # 6. Overall Insurance Calculation & Anomaly Checks
     veh_age = max(0, 2026 - (vehicle_year or 2023))
 
@@ -748,6 +766,7 @@ async def predict_damage(
             ),
         },
         "annPrediction": ann_overall,
+        "rlRecommendation": rl_overall,
         "insuranceClaim": overall_insurance,
         "anomalyFlags": anomaly_flags,
         "annotatedImage": b64_image,
@@ -1046,4 +1065,59 @@ def get_blockchain_claim_record(claim_id: str, request: Request):
         "onChainRecord": on_chain,
         "databaseRecord": db_rec,
     }
+
+
+# ---------------------------------------------------------
+# Reinforcement Learning (RL) Repair Recommendation Endpoints
+# ---------------------------------------------------------
+
+@app.get("/api/rl/status")
+def get_rl_agent_status(request: Request):
+    """Returns RL agent training status, state/action spaces, hyperparameters, and reward learning curves."""
+    agent: RepairRecommendationAgent = getattr(request.app.state, "rl_agent", None) or get_rl_agent()
+    return agent.get_status_info()
+
+
+@app.post("/api/rl/recommend")
+def get_rl_recommendation(req: RLRecommendRequest, request: Request):
+    """
+    Direct endpoint for evaluating custom vehicle damage states with the trained RL agent.
+    Returns recommended repair strategy, alternatives, Q-values, and technical justification.
+    """
+    agent: RepairRecommendationAgent = getattr(request.app.state, "rl_agent", None) or get_rl_agent()
+    veh_info = get_vehicle_info(req.vehicle_key) if req.vehicle_key else None
+    vcat = veh_info.category if veh_info else (req.vehicle_category or "suv")
+    seg_mult = veh_info.segment_cost_tier if veh_info else 1.35
+    part_price = 6500.0
+    if veh_info and isinstance(getattr(veh_info, "part_prices", None), dict):
+        part_price = float(veh_info.part_prices.get(req.part, 6500.0))
+
+    return agent.recommend_repair(
+        damage_type=req.damage_type,
+        severity=req.severity,
+        part=req.part,
+        vehicle_category=vcat,
+        part_baseline_price=part_price,
+        segment_multiplier=seg_mult,
+    )
+
+
+@app.post("/api/rl/train")
+def trigger_rl_training(
+    episodes: int = Query(2500, ge=100, le=10000),
+    learning_rate: float = Query(0.1, gt=0.0, le=1.0),
+    discount_factor: float = Query(0.95, gt=0.0, le=1.0),
+    epsilon_decay: float = Query(0.995, gt=0.9, le=1.0),
+    request: Request = None,
+):
+    """Triggers Q-Learning agent training on the simulated repair environment and reloads live policy."""
+    metrics = train_q_learning_agent(
+        episodes=episodes,
+        learning_rate=learning_rate,
+        discount_factor=discount_factor,
+        epsilon_decay=epsilon_decay,
+    )
+    if request and hasattr(request.app.state, "rl_agent"):
+        request.app.state.rl_agent = RepairRecommendationAgent()
+    return metrics
 
