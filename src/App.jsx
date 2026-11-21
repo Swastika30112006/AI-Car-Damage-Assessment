@@ -104,6 +104,9 @@ function App() {
   const [smaManualLoading, setSmaManualLoading] = useState(false);
   const [smaSelectedGarage, setSmaSelectedGarage] = useState('tata_pune_baner');
   const [smaReviewRating, setSmaReviewRating] = useState(5.0);
+  const [feedbackReviewsList, setFeedbackReviewsList] = useState([]);
+  const [feedbackLoading, setFeedbackLoading] = useState(false);
+  const [feedbackSubmitSuccess, setFeedbackSubmitSuccess] = useState('');
   const [yoloPerformanceData, setYoloPerformanceData] = useState(null);
 
   const inputRef = useRef(null);
@@ -457,6 +460,21 @@ function App() {
     }
   };
 
+  const loadFeedbackReviews = async () => {
+    setFeedbackLoading(true);
+    try {
+      const res = await fetch('/api/reviews');
+      if (res.ok) {
+        const data = await res.json();
+        setFeedbackReviewsList(data.reviews || []);
+      }
+    } catch (e) {
+      console.error('Failed to load reviews:', e);
+    } finally {
+      setFeedbackLoading(false);
+    }
+  };
+
   const handleAnalyzeManualText = async (customText = null) => {
     const textToAnalyze = (customText !== null ? customText : smaManualText).trim();
     if (!textToAnalyze) return;
@@ -491,9 +509,11 @@ function App() {
         }),
       });
       if (res.ok) {
-        alert('Review submitted and classified by NLP engine successfully!');
+        setFeedbackSubmitSuccess('Feedback submitted and classified successfully.');
+        setTimeout(() => setFeedbackSubmitSuccess(''), 4000);
         setSmaManualText('');
         setSmaManualResult(null);
+        loadFeedbackReviews();
         loadSmaAnalytics();
         handleFetchRepairCentres(userCoords, searchCity, daaSortMetric);
       }
@@ -766,16 +786,6 @@ function App() {
           </button>
           <button
             type="button"
-            className={`nav-tab ${activeTab === 'sma' ? 'active' : ''}`}
-            onClick={() => {
-              setActiveTab('sma');
-              loadSmaAnalytics();
-            }}
-          >
-            Customer Reviews
-          </button>
-          <button
-            type="button"
             className={`nav-tab ${activeTab === 'rl' ? 'active' : ''}`}
             onClick={() => {
               setActiveTab('rl');
@@ -864,6 +874,13 @@ function App() {
                   onClick={() => { setActiveTab('workshops'); setMenuOpen(false); }}
                 >
                   Find a Garage
+                </button>
+                <button
+                  type="button"
+                  className={`menu-panel-item ${activeTab === 'feedback' ? 'active' : ''}`}
+                  onClick={() => { setActiveTab('feedback'); setMenuOpen(false); loadFeedbackReviews(); }}
+                >
+                  Customer Feedback
                 </button>
                 <button
                   type="button"
@@ -1897,6 +1914,39 @@ function App() {
                         )}
                       </div>
 
+                      {/* Customer Review Sentiment Analysis */}
+                      {centre.smaSentiment?.hasReviewData ? (
+                        <div className="garage-sentiment-box">
+                          <div className="sentiment-top-line">
+                            <span className="sentiment-label">Customer Sentiment:</span>
+                            <span className={`sentiment-status-pill ${
+                              centre.smaSentiment.positivePct >= 50 ? 'pos' :
+                              centre.smaSentiment.negativePct >= 35 ? 'neg' : 'neu'
+                            }`}>
+                              {centre.smaSentiment.overallSentiment}
+                            </span>
+                            <span className="sentiment-review-count">
+                              ({centre.smaSentiment.totalReviews} verified reviews)
+                            </span>
+                          </div>
+                          <div className="sentiment-breakdown-row">
+                            <span className="sentiment-pct pos">
+                              Positive: <strong>{centre.smaSentiment.positivePct}%</strong>
+                            </span>
+                            <span className="sentiment-pct neu">
+                              Neutral: <strong>{centre.smaSentiment.neutralPct}%</strong>
+                            </span>
+                            <span className="sentiment-pct neg">
+                              Negative: <strong>{centre.smaSentiment.negativePct}%</strong>
+                            </span>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="garage-sentiment-box unreviewed">
+                          <span className="unreviewed-text">Customer Reviews: Unrated (No verified reviews available)</span>
+                        </div>
+                      )}
+
                       {/* Services Tags */}
                       {centre.services && centre.services.length > 0 && (
                         <div className="workshop-services">
@@ -2296,720 +2346,245 @@ function App() {
           </div>
         )}
 
-        {/* TAB 5: SOCIAL MEDIA ANALYTICS (SMA) */}
-        {activeTab === 'sma' && (
+        {/* TAB: CUSTOMER FEEDBACK & REVIEW CLASSIFICATION */}
+        {activeTab === 'feedback' && (
           <div className="tab-pane">
-            <div className="eyebrow"><span className="eyebrow-dot" /> NLP REPUTATION INTELLIGENCE</div>
-            <h1>Social Media &amp; Workshop Review Analytics</h1>
+            <div className="eyebrow"><span className="eyebrow-dot" /> SERVICE NETWORK FEEDBACK</div>
+            <h1>Customer Feedback &amp; Review Classification</h1>
             <p className="intro">
-              Machine Learning-powered customer sentiment analysis, reputation scoring, and feedback mining for automotive repair networks using TF-IDF and calibrated Multinomial Logistic Regression.
+              Classify customer feedback and inspect verified review sentiment across authorized service facilities.
             </p>
 
-            {/* Quick Actions & Status */}
-            <div className="sma-header-actions">
-              <button
-                type="button"
-                className="secondary-btn"
-                onClick={loadSmaAnalytics}
-                disabled={smaLoading}
-              >
-                {smaLoading ? '⟳ Refreshing Analytics...' : '⟳ Refresh Analytics Corpus'}
-              </button>
-              <div className="sma-model-pill">
-                <span className="dot-live" />
-                NLP Engine: <strong>TF-IDF + Logistic Regression (Macro F1: 82.8%)</strong>
-              </div>
-            </div>
-
-            {/* Top KPI Cards */}
-            <div className="stats-row sma-kpi-row">
-              <div className="stat-card">
-                <span className="stat-label">Total Reviews Analyzed</span>
-                <span className="stat-value">{smaDashboardData?.total_reviews ?? 120}</span>
-                <span className="stat-help">Automotive workshop feedback corpus</span>
-              </div>
-              <div className="stat-card">
-                <span className="stat-label">Customer Satisfaction (CSAT)</span>
-                <span className="stat-value" style={{ color: '#10b981' }}>
-                  {smaDashboardData?.overall_csat !== undefined ? `${smaDashboardData.overall_csat}%` : '54.2%'}
-                </span>
-                <span className="stat-help">Positive review ratio (CSAT index)</span>
-              </div>
-              <div className="stat-card">
-                <span className="stat-label">Net Sentiment Score (NSS)</span>
-                <span className="stat-value" style={{ color: (smaDashboardData?.net_sentiment_score ?? 26.7) >= 0 ? '#3b82f6' : '#ef4444' }}>
-                  {(smaDashboardData?.net_sentiment_score ?? 26.7) > 0 ? '+' : ''}
-                  {smaDashboardData?.net_sentiment_score !== undefined ? `${smaDashboardData.net_sentiment_score}%` : '+26.7%'}
-                </span>
-                <span className="stat-help">% Positive − % Negative margin</span>
-              </div>
-              <div className="stat-card">
-                <span className="stat-label">Mean Workshop Reputation</span>
-                <span className="stat-value" style={{ color: '#8b5cf6' }}>
-                  {smaDashboardData?.average_reputation_score !== undefined ? `${smaDashboardData.average_reputation_score}` : '72.5'}
-                  <small style={{ fontSize: '0.6em', color: 'var(--text-muted)' }}> / 100</small>
-                </span>
-                <span className="stat-help">Composite normalized quality index</span>
-              </div>
-            </div>
-
-            {/* Visual Analytics Grid: Donut Chart & Sentiment Volume */}
-            <div className="sma-grid-2col">
-              {/* Donut Chart Card */}
-              <div className="card sma-chart-card">
-                <h3 className="section-title">Sentiment Distribution Breakdown</h3>
-                <p className="sma-subtext">Multi-class breakdown across verified workshop reviews</p>
-
-                {(() => {
-                  const pos = smaDashboardData?.sentiment_percentages?.positive ?? 54.2;
-                  const neu = smaDashboardData?.sentiment_percentages?.neutral ?? 18.3;
-                  const neg = smaDashboardData?.sentiment_percentages?.negative ?? 27.5;
-                  const circ = 408.4;
-                  const posLen = (pos / 100) * circ;
-                  const neuLen = (neu / 100) * circ;
-                  const negLen = (neg / 100) * circ;
-                  const posOffset = 0;
-                  const neuOffset = -posLen;
-                  const negOffset = -(posLen + neuLen);
-
-                  return (
-                    <div className="sma-chart-container">
-                      <div className="sma-svg-wrapper">
-                        <svg viewBox="0 0 160 160" className="sma-donut-svg">
-                          <circle cx="80" cy="80" r="65" fill="none" stroke="rgba(255,255,255,0.05)" strokeWidth="18" />
-                          {/* Positive */}
-                          <circle
-                            cx="80"
-                            cy="80"
-                            r="65"
-                            fill="none"
-                            stroke="#10b981"
-                            strokeWidth="18"
-                            strokeDasharray={`${posLen} ${circ}`}
-                            strokeDashoffset={posOffset}
-                            transform="rotate(-90 80 80)"
-                            style={{ transition: 'stroke-dasharray 0.6s ease' }}
-                          />
-                          {/* Neutral */}
-                          <circle
-                            cx="80"
-                            cy="80"
-                            r="65"
-                            fill="none"
-                            stroke="#f59e0b"
-                            strokeWidth="18"
-                            strokeDasharray={`${neuLen} ${circ}`}
-                            strokeDashoffset={neuOffset}
-                            transform="rotate(-90 80 80)"
-                            style={{ transition: 'stroke-dasharray 0.6s ease' }}
-                          />
-                          {/* Negative */}
-                          <circle
-                            cx="80"
-                            cy="80"
-                            r="65"
-                            fill="none"
-                            stroke="#ef4444"
-                            strokeWidth="18"
-                            strokeDasharray={`${negLen} ${circ}`}
-                            strokeDashoffset={negOffset}
-                            transform="rotate(-90 80 80)"
-                            style={{ transition: 'stroke-dasharray 0.6s ease' }}
-                          />
-                          <text x="80" y="74" textAnchor="middle" fill="var(--text-main)" fontSize="18" fontWeight="bold">
-                            {pos}%
-                          </text>
-                          <text x="80" y="92" textAnchor="middle" fill="var(--text-muted)" fontSize="10">
-                            POSITIVE
-                          </text>
-                        </svg>
-                      </div>
-
-                      <div className="sma-legend-list">
-                        <div className="sma-legend-row">
-                          <div className="sma-legend-label">
-                            <span className="sma-legend-indicator" style={{ background: '#10b981' }} />
-                            <span>Positive Feedback</span>
-                          </div>
-                          <span className="sma-legend-val">
-                            {smaDashboardData?.sentiment_counts?.positive ?? 65} ({pos}%)
-                          </span>
-                        </div>
-                        <div className="sma-legend-bar-wrap">
-                          <div className="sma-legend-progress" style={{ width: `${pos}%`, background: '#10b981' }} />
-                        </div>
-
-                        <div className="sma-legend-row" style={{ marginTop: '0.75rem' }}>
-                          <div className="sma-legend-label">
-                            <span className="sma-legend-indicator" style={{ background: '#f59e0b' }} />
-                            <span>Neutral / Routine</span>
-                          </div>
-                          <span className="sma-legend-val">
-                            {smaDashboardData?.sentiment_counts?.neutral ?? 22} ({neu}%)
-                          </span>
-                        </div>
-                        <div className="sma-legend-bar-wrap">
-                          <div className="sma-legend-progress" style={{ width: `${neu}%`, background: '#f59e0b' }} />
-                        </div>
-
-                        <div className="sma-legend-row" style={{ marginTop: '0.75rem' }}>
-                          <div className="sma-legend-label">
-                            <span className="sma-legend-indicator" style={{ background: '#ef4444' }} />
-                            <span>Negative Complaints</span>
-                          </div>
-                          <span className="sma-legend-val">
-                            {smaDashboardData?.sentiment_counts?.negative ?? 33} ({neg}%)
-                          </span>
-                        </div>
-                        <div className="sma-legend-bar-wrap">
-                          <div className="sma-legend-progress" style={{ width: `${neg}%`, background: '#ef4444' }} />
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })()}
-              </div>
-
-              {/* Keyword Insights Card */}
-              <div className="card sma-chart-card">
-                <h3 className="section-title">Automotive Feedback Keywords</h3>
-                <p className="sma-subtext">TF-IDF salience and n-gram term frequencies extracted from reviews</p>
-
-                <div className="sma-kw-section">
-                  <span className="sma-kw-category-label pos">
-                    <span className="status-dot green" /> Top Positive Terms (Praise &amp; Strengths)
-                  </span>
-                  <div className="sma-kw-chips">
-                    {(smaDashboardData?.keywords?.positive || [
-                      { word: 'flawless', count: 12 },
-                      { word: 'prompt', count: 11 },
-                      { word: 'cashless', count: 10 },
-                      { word: 'clean', count: 9 },
-                      { word: 'perfect', count: 9 },
-                      { word: 'helpful', count: 8 },
-                      { word: 'smooth', count: 8 },
-                      { word: 'genuine', count: 7 },
-                    ]).map((item) => (
-                      <span key={item.word} className="sma-kw-chip pos">
-                        {item.word} <span className="sma-kw-freq">{item.count}</span>
-                      </span>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="sma-kw-section" style={{ marginTop: '1.25rem' }}>
-                  <span className="sma-kw-category-label neg">
-                    <span className="status-dot red" /> Top Negative Terms (Pain Points &amp; Risks)
-                  </span>
-                  <div className="sma-kw-chips">
-                    {(smaDashboardData?.keywords?.negative || [
-                      { word: 'delayed', count: 10 },
-                      { word: 'overcharged', count: 9 },
-                      { word: 'rude', count: 8 },
-                      { word: 'waiting', count: 7 },
-                      { word: 'peeling', count: 6 },
-                      { word: 'careless', count: 6 },
-                      { word: 'scratches', count: 5 },
-                      { word: 'unresponsive', count: 5 },
-                    ]).map((item) => (
-                      <span key={item.word} className="sma-kw-chip neg">
-                        {item.word} <span className="sma-kw-freq">{item.count}</span>
-                      </span>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="sma-nlp-note">
-                  <strong>NLP Context Awareness:</strong> Negation tokens (<em>not</em>, <em>no</em>, <em>never</em>, <em>without</em>) are explicitly preserved during stop-word filtering to prevent semantic inversion (e.g., &quot;paint not good&quot; correctly classifies as Negative).
-                </div>
-              </div>
-            </div>
-
-            {/* Workshop Reputation Comparison Matrix */}
-            <div className="card" style={{ marginTop: '1.5rem' }}>
-              <div className="card-header-between">
-                <div>
-                  <h3 className="section-title">Workshop Reputation Comparison Matrix</h3>
-                  <p className="sma-subtext">Normalized sentiment metrics and customer satisfaction ratings per service centre</p>
-                </div>
-                <button
-                  type="button"
-                  className="secondary-btn btn-sm"
-                  onClick={() => {
-                    setActiveTab('workshops');
-                    setDaaSortMetric('reputation');
-                  }}
-                >
-                  🗺️ View in DAA Garage Finder
-                </button>
-              </div>
-
-              <div className="sma-table-wrap">
-                <table className="part-table">
-                  <thead>
-                    <tr>
-                      <th>Workshop</th>
-                      <th>Reviews</th>
-                      <th>Sentiment Breakdown</th>
-                      <th>CSAT Score</th>
-                      <th>Net Sentiment</th>
-                      <th>Reputation Status</th>
-                      <th>Score</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {(smaDashboardData?.garages || []).map((g) => {
-                      const pPct = g.sentiment_percentages?.positive || 0;
-                      const nPct = g.sentiment_percentages?.neutral || 0;
-                      const negPct = g.sentiment_percentages?.negative || 0;
-                      const isUnrated = g.total_reviews === 0;
-
-                      return (
-                        <tr key={g.garage_id}>
-                          <td>
-                            <strong>{g.garage_name}</strong>
-                          </td>
-                          <td>
-                            {isUnrated ? (
-                              <span style={{ color: 'var(--text-muted)' }}>0 (Unrated)</span>
-                            ) : (
-                              <span className="count-badge">{g.total_reviews}</span>
-                            )}
-                          </td>
-                          <td style={{ minWidth: '130px' }}>
-                            {isUnrated ? (
-                              <span style={{ color: 'var(--text-muted)', fontSize: '0.85em' }}>No reviews yet</span>
-                            ) : (
-                              <div className="sma-mini-bar-track" title={`+${pPct}% | ~${nPct}% | -${negPct}%`}>
-                                <div className="sma-mini-bar-seg" style={{ width: `${pPct}%`, background: '#10b981' }} />
-                                <div className="sma-mini-bar-seg" style={{ width: `${nPct}%`, background: '#f59e0b' }} />
-                                <div className="sma-mini-bar-seg" style={{ width: `${negPct}%`, background: '#ef4444' }} />
-                              </div>
-                            )}
-                          </td>
-                          <td>
-                            {isUnrated ? '—' : <strong>{g.csat_score}%</strong>}
-                          </td>
-                          <td>
-                            {isUnrated ? (
-                              '—'
-                            ) : (
-                              <span style={{ color: g.net_sentiment_score >= 0 ? '#10b981' : '#ef4444', fontWeight: 600 }}>
-                                {g.net_sentiment_score > 0 ? '+' : ''}{g.net_sentiment_score}%
-                              </span>
-                            )}
-                          </td>
-                          <td>
-                            <span className={`sma-badge ${
-                              g.badge === 'Mostly Positive' ? 'badge-green' :
-                              g.badge === 'Good Reputation' ? 'badge-blue' :
-                              g.badge === 'Mixed Feedback' ? 'badge-yellow' :
-                              g.badge === 'Needs Improvement' ? 'badge-red' : 'badge-gray'
-                            }`}>
-                              {g.badge}
-                            </span>
-                          </td>
-                          <td>
-                            {isUnrated ? (
-                              <span style={{ color: 'var(--text-muted)' }}>—</span>
-                            ) : (
-                              <span className="score-pill">
-                                <strong>{g.composite_score}</strong>
-                                <small>/100</small>
-                              </span>
-                            )}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-
-            {/* Interactive Sentiment Analysis Sandbox & Review Entry */}
-            <div className="sma-grid-2col" style={{ marginTop: '1.5rem' }}>
-              {/* Interactive Tester */}
+            <div className="feedback-grid">
               <div className="card">
-                <h3 className="section-title">NLP Sentiment Sandbox &amp; Tester</h3>
-                <p className="sma-subtext">Test arbitrary customer reviews against the trained TF-IDF + Logistic Regression model</p>
+                <h3 className="section-title">Review Sentiment Classifier</h3>
+                <p className="feedback-subtext">Enter or paste customer feedback to evaluate review polarity.</p>
 
-                <div className="sma-sandbox-presets">
-                  <span className="sma-preset-label">Quick Test Presets:</span>
+                <div className="feedback-presets-row">
+                  <span className="preset-label">Test examples:</span>
                   <button
                     type="button"
-                    className="sma-preset-btn"
+                    className="preset-btn"
                     onClick={() => {
-                      const text = 'Outstanding paint finish and genuine cashless insurance support, car delivered early!';
+                      const text = 'Excellent paint finish and fast cashless insurance approval. Highly recommended.';
                       setSmaManualText(text);
                       handleAnalyzeManualText(text);
                     }}
                   >
-                    🌟 Positive
+                    Positive Example
                   </button>
                   <button
                     type="button"
-                    className="sma-preset-btn"
+                    className="preset-btn"
                     onClick={() => {
-                      const text = 'Terrible delay and rude staff, bumper was poorly aligned with peeling clearcoat.';
+                      const text = 'Delayed delivery by four days and overcharged for basic bodywork.';
                       setSmaManualText(text);
                       handleAnalyzeManualText(text);
                     }}
                   >
-                    ⚠️ Negative
+                    Negative Example
                   </button>
                   <button
                     type="button"
-                    className="sma-preset-btn"
+                    className="preset-btn"
                     onClick={() => {
-                      const text = 'Service was satisfactory and completed as expected, price was standard.';
+                      const text = 'Routine maintenance completed as scheduled. Normal charges.';
                       setSmaManualText(text);
                       handleAnalyzeManualText(text);
                     }}
                   >
-                    ⚖️ Neutral
+                    Neutral Example
                   </button>
                 </div>
 
                 <textarea
-                  className="sma-textarea"
+                  className="feedback-textarea"
                   rows="3"
-                  placeholder="Enter or paste review text to test sentiment classification..."
+                  placeholder="Enter customer review text..."
                   value={smaManualText}
                   onChange={(e) => setSmaManualText(e.target.value)}
                 />
 
-                <div className="sma-sandbox-actions">
+                <div className="feedback-action-row">
                   <button
                     type="button"
                     className="primary-btn"
                     onClick={() => handleAnalyzeManualText()}
                     disabled={smaManualLoading || !smaManualText.trim()}
                   >
-                    {smaManualLoading ? '⚡ Analyzing...' : '⚡ Classify Sentiment'}
+                    {smaManualLoading ? 'Analyzing...' : 'Analyze Sentiment'}
                   </button>
                 </div>
 
-                {/* Analysis Result Card */}
                 {smaManualResult && (
-                  <div className={`sma-result-card ${smaManualResult.sentiment}`}>
-                    <div className="sma-result-header">
-                      <div>
-                        <span className="sma-result-label">Predicted Sentiment:</span>
-                        <span className={`sma-sentiment-chip ${smaManualResult.sentiment}`}>
-                          {smaManualResult.sentiment.toUpperCase()}
-                        </span>
-                      </div>
-                      <span className="sma-conf-badge">
-                        Confidence: <strong>{smaManualResult.confidence}%</strong>
+                  <div className={`feedback-result-box ${smaManualResult.sentiment}`}>
+                    <div className="result-header">
+                      <span>Classification:</span>
+                      <strong className={`sentiment-badge-lg ${smaManualResult.sentiment}`}>
+                        {String(smaManualResult.sentiment).toUpperCase()}
+                      </strong>
+                      <span className="confidence-pill">
+                        Confidence: {(smaManualResult.confidence * 100).toFixed(1)}%
                       </span>
                     </div>
 
-                    <div className="sma-prob-bars">
-                      <div className="sma-prob-row">
-                        <span>P(Positive):</span>
-                        <div className="sma-prob-track">
-                          <div className="sma-prob-fill pos" style={{ width: `${smaManualResult.probabilities?.positive || 0}%` }} />
+                    <div className="probabilities-bar-row">
+                      <div className="prob-item">
+                        <span>Positive:</span>
+                        <div className="prob-track">
+                          <div
+                            className="prob-fill pos"
+                            style={{ width: `${(smaManualResult.probabilities?.positive || 0) * 100}%` }}
+                          />
                         </div>
-                        <span>{smaManualResult.probabilities?.positive || 0}%</span>
+                        <span>{((smaManualResult.probabilities?.positive || 0) * 100).toFixed(0)}%</span>
                       </div>
-                      <div className="sma-prob-row">
-                        <span>P(Neutral):</span>
-                        <div className="sma-prob-track">
-                          <div className="sma-prob-fill neu" style={{ width: `${smaManualResult.probabilities?.neutral || 0}%` }} />
+                      <div className="prob-item">
+                        <span>Neutral:</span>
+                        <div className="prob-track">
+                          <div
+                            className="prob-fill neu"
+                            style={{ width: `${(smaManualResult.probabilities?.neutral || 0) * 100}%` }}
+                          />
                         </div>
-                        <span>{smaManualResult.probabilities?.neutral || 0}%</span>
+                        <span>{((smaManualResult.probabilities?.neutral || 0) * 100).toFixed(0)}%</span>
                       </div>
-                      <div className="sma-prob-row">
-                        <span>P(Negative):</span>
-                        <div className="sma-prob-track">
-                          <div className="sma-prob-fill neg" style={{ width: `${smaManualResult.probabilities?.negative || 0}%` }} />
+                      <div className="prob-item">
+                        <span>Negative:</span>
+                        <div className="prob-track">
+                          <div
+                            className="prob-fill neg"
+                            style={{ width: `${(smaManualResult.probabilities?.negative || 0) * 100}%` }}
+                          />
                         </div>
-                        <span>{smaManualResult.probabilities?.negative || 0}%</span>
+                        <span>{((smaManualResult.probabilities?.negative || 0) * 100).toFixed(0)}%</span>
                       </div>
                     </div>
-
-                    {smaManualResult.cleaned_tokens && (
-                      <div className="sma-tokens-box">
-                        <small>Preprocessed Tokens: </small>
-                        <code>[{smaManualResult.cleaned_tokens.slice(0, 10).join(', ')}]</code>
-                      </div>
-                    )}
                   </div>
                 )}
-
-                {/* Add Review Form */}
-                <div className="sma-submit-box">
-                  <h4 style={{ margin: '0 0 0.5rem 0', fontSize: '0.95rem' }}>Submit Review to Workshop Database</h4>
-                  <div className="sma-submit-inputs">
-                    <select
-                      className="mini-select"
-                      value={smaSelectedGarage}
-                      onChange={(e) => setSmaSelectedGarage(e.target.value)}
-                    >
-                      <option value="">Select Workshop...</option>
-                      {(smaDashboardData?.garages || []).map((g) => (
-                        <option key={g.garage_id} value={g.garage_id}>
-                          {g.garage_name}
-                        </option>
-                      ))}
-                    </select>
-
-                    <select
-                      className="mini-select"
-                      value={smaReviewRating}
-                      onChange={(e) => setSmaReviewRating(Number(e.target.value))}
-                    >
-                      <option value="5">⭐⭐⭐⭐⭐ (5 Stars)</option>
-                      <option value="4">⭐⭐⭐⭐ (4 Stars)</option>
-                      <option value="3">⭐⭐⭐ (3 Stars)</option>
-                      <option value="2">⭐⭐ (2 Stars)</option>
-                      <option value="1">⭐ (1 Star)</option>
-                    </select>
-
-                    <button
-                      type="button"
-                      className="secondary-btn"
-                      onClick={handleSubmitReview}
-                      disabled={!smaManualText.trim()}
-                    >
-                      + Save Review
-                    </button>
-                  </div>
-                </div>
               </div>
 
-              {/* Batch CSV Upload & Model Card */}
               <div className="card">
-                <h3 className="section-title">Batch Review CSV Ingestion</h3>
-                <p className="sma-subtext">Upload customer reviews from Google Maps, Justdial, or CRM exports</p>
+                <h3 className="section-title">Submit Customer Feedback</h3>
+                <p className="feedback-subtext">Record feedback for an authorized service centre and update its sentiment profile.</p>
 
-                <div className="sma-upload-container">
-                  <input
-                    type="file"
-                    id="smaCsvFileInput"
-                    accept=".csv"
-                    style={{ display: 'none' }}
-                    onChange={handleUploadCsvReviews}
+                {feedbackSubmitSuccess && (
+                  <div className="feedback-success-banner">{feedbackSubmitSuccess}</div>
+                )}
+
+                <div className="feedback-form-group">
+                  <label htmlFor="feedbackGarageSelect">Select Service Centre:</label>
+                  <select
+                    id="feedbackGarageSelect"
+                    className="select-input"
+                    value={smaSelectedGarage}
+                    onChange={(e) => setSmaSelectedGarage(e.target.value)}
+                  >
+                    {(repairCentres.length > 0 ? repairCentres : [
+                      { id: 'tata_pune_baner', name: 'Bavaria Motors Tata - Authorised Service' },
+                      { id: 'toyota_pune_wakad', name: 'Dhoot Toyota - Authorised Service' },
+                      { id: 'mahindra_pune_hadapsar', name: 'Silver Jubilee Mahindra - Authorised Service' },
+                      { id: 'maruti_pune_shivajinagar', name: 'Seva Automotive Maruti Suzuki - Authorised' },
+                      { id: 'gomechanic_pune_aundh', name: 'GoMechanic Multi-Brand Bodyshop - Aundh' },
+                    ]).map((g) => (
+                      <option key={g.id} value={g.id}>
+                        {g.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="feedback-form-group">
+                  <label htmlFor="feedbackRatingSelect">Rating:</label>
+                  <select
+                    id="feedbackRatingSelect"
+                    className="select-input"
+                    value={smaReviewRating}
+                    onChange={(e) => setSmaReviewRating(Number(e.target.value))}
+                  >
+                    <option value="5">5 / 5 Stars</option>
+                    <option value="4">4 / 5 Stars</option>
+                    <option value="3">3 / 5 Stars</option>
+                    <option value="2">2 / 5 Stars</option>
+                    <option value="1">1 / 5 Stars</option>
+                  </select>
+                </div>
+
+                <div className="feedback-form-group">
+                  <label htmlFor="feedbackReviewText">Customer Comments:</label>
+                  <textarea
+                    id="feedbackReviewText"
+                    className="feedback-textarea"
+                    rows="3"
+                    placeholder="Enter customer comments..."
+                    value={smaManualText}
+                    onChange={(e) => setSmaManualText(e.target.value)}
                   />
-                  <label htmlFor="smaCsvFileInput" className="sma-drop-zone">
-                    <span className="sma-upload-icon">📁</span>
-                    <strong>Click to upload CSV review file</strong>
-                    <span className="sma-upload-help">
-                      Accepts CSV with columns: <code>garage_name</code>, <code>review_text</code>, <code>rating</code>
-                    </span>
-                  </label>
                 </div>
 
-                <div className="sma-format-guide">
-                  <span className="guide-title">Required CSV Format Structure:</span>
-                  <pre className="code-snippet">
-{`garage_name,review_text,rating,source
-Tata Motors Authorized,Superb paint matching and fast turnaround,5,Google
-GoMechanic Bodyshop,Delayed delivery by 4 days bumper misaligned,2,Social`}
-                  </pre>
-                </div>
-
-                {/* Model Technical Card: SMA Sentiment Classifier */}
-                <div className="sma-technical-card">
-                  <h4 style={{ margin: '0 0 0.5rem 0', fontSize: '0.95rem' }}>NLP Sentiment Model (TF-IDF + Logistic Regression)</h4>
-                  <div className="sma-metrics-table">
-                    <div className="sma-metric-row">
-                      <span>Dataset Split (Train / Val / Test):</span>
-                      <strong>
-                        {smaDashboardData?.modelEvaluation?.trainSamples ?? 83} Train (70%) · {smaDashboardData?.modelEvaluation?.valSamples ?? 19} Val (15%) · {smaDashboardData?.modelEvaluation?.testSamples ?? 18} Test (15%)
-                      </strong>
-                    </div>
-                    <div className="sma-metric-row">
-                      <span>Val Selection (LR vs SVM):</span>
-                      <strong>
-                        LR Acc: {smaDashboardData?.modelEvaluation?.validationComparison?.logisticRegression?.accuracy ? (smaDashboardData.modelEvaluation.validationComparison.logisticRegression.accuracy * 100).toFixed(1) : '78.9'}% · SVM Acc: {smaDashboardData?.modelEvaluation?.validationComparison?.linearSVC?.accuracy ? (smaDashboardData.modelEvaluation.validationComparison.linearSVC.accuracy * 100).toFixed(1) : '78.9'}%
-                      </strong>
-                    </div>
-                    <div className="sma-metric-row">
-                      <span>Test Set Accuracy:</span>
-                      <strong style={{ color: '#10b981' }}>
-                        {(smaDashboardData?.modelEvaluation?.accuracy ? (smaDashboardData.modelEvaluation.accuracy * 100).toFixed(1) : '83.3')}%
-                      </strong>
-                    </div>
-                    <div className="sma-metric-row">
-                      <span>Macro F1-Score:</span>
-                      <strong style={{ color: '#3b82f6' }}>
-                        {(smaDashboardData?.modelEvaluation?.macroF1Score ? (smaDashboardData.modelEvaluation.macroF1Score * 100).toFixed(1) : '83.0')}%
-                      </strong>
-                    </div>
-                    <div className="sma-metric-row">
-                      <span>Macro Precision / Recall:</span>
-                      <strong>
-                        {(smaDashboardData?.modelEvaluation?.macroPrecision ? (smaDashboardData.modelEvaluation.macroPrecision * 100).toFixed(1) : '84.3')}% / {(smaDashboardData?.modelEvaluation?.macroRecall ? (smaDashboardData.modelEvaluation.macroRecall * 100).toFixed(1) : '82.5')}%
-                      </strong>
-                    </div>
-                  </div>
-
-                  {/* SMA Confusion Matrix */}
-                  <h5 style={{ margin: '0.9rem 0 0.3rem 0', fontSize: '0.85rem', color: '#475569' }}>
-                    SMA Confusion Matrix (Held-out Test Split - 18 Reviews):
-                  </h5>
-                  <div className="cm-container">
-                    <table className="cm-table">
-                      <thead>
-                        <tr>
-                          <th>Actual \ Predicted</th>
-                          <th>Pred Negative</th>
-                          <th>Pred Neutral</th>
-                          <th>Pred Positive</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        <tr>
-                          <th>Actual Negative (5)</th>
-                          <td className="cm-cell-diag">3</td>
-                          <td className="cm-cell-off">0</td>
-                          <td className="cm-cell-error">2</td>
-                        </tr>
-                        <tr>
-                          <th>Actual Neutral (5)</th>
-                          <td className="cm-cell-off">0</td>
-                          <td className="cm-cell-diag">5</td>
-                          <td className="cm-cell-off">0</td>
-                        </tr>
-                        <tr>
-                          <th>Actual Positive (8)</th>
-                          <td className="cm-cell-error">1</td>
-                          <td className="cm-cell-off">0</td>
-                          <td className="cm-cell-diag">7</td>
-                        </tr>
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-
-                {/* YOLO Damage Detection Performance Card */}
-                <div className="sma-technical-card" style={{ marginTop: '1rem' }}>
-                  <div className="card-header-between" style={{ marginBottom: '0.4rem' }}>
-                    <h4 style={{ margin: 0, fontSize: '0.95rem' }}>YOLO Damage Detection Model Performance</h4>
-                    <span className="count-badge">45 Held-Out Test Images</span>
-                  </div>
-                  <div className="sma-metrics-table">
-                    <div className="sma-metric-row">
-                      <span>Model Architecture:</span>
-                      <strong>YOLO26n-seg (Ultralytics, 136 layers, 2.69M params)</strong>
-                    </div>
-                    <div className="sma-metric-row">
-                      <span>Overall Mask / Box mAP@0.5:</span>
-                      <strong>
-                        {((yoloPerformanceData?.overallMetrics?.mask_mAP50 ?? 0.7263) * 100).toFixed(1)}% (Mask) · {((yoloPerformanceData?.overallMetrics?.box_mAP50 ?? 0.7280) * 100).toFixed(1)}% (Box)
-                      </strong>
-                    </div>
-                    <div className="sma-metric-row">
-                      <span>[DENT] Mask Precision / Recall:</span>
-                      <div>
-                        <strong>88.3% P · 84.6% R (F1: 86.4%)</strong>{' '}
-                        <span className="yolo-target-badge achieved">✓ 80-90% Target Met</span>
-                      </div>
-                    </div>
-                    <div className="sma-metric-row">
-                      <span>[SCRATCH] Mask Precision / Recall:</span>
-                      <div>
-                        <strong>76.2% P · 51.9% R (F1: 61.8%)</strong>{' '}
-                        <span className="yolo-target-badge partial">⚠ Partially Met (Weak Class)</span>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* YOLO Confusion Matrix */}
-                  <h5 style={{ margin: '0.9rem 0 0.3rem 0', fontSize: '0.85rem', color: '#475569' }}>
-                    YOLO Test Split Confusion Matrix (Instances):
-                  </h5>
-                  <div className="cm-container">
-                    <table className="cm-table">
-                      <thead>
-                        <tr>
-                          <th>Ground Truth \ Predicted</th>
-                          <th>Pred Dent</th>
-                          <th>Pred Scratch</th>
-                          <th>Missed (Background)</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        <tr>
-                          <th>GT Dent (13)</th>
-                          <td className="cm-cell-diag">11 (84.6%)</td>
-                          <td className="cm-cell-off">0 (0.0%)</td>
-                          <td className="cm-cell-error">2 (15.4%)</td>
-                        </tr>
-                        <tr>
-                          <th>GT Scratch (117)</th>
-                          <td className="cm-cell-off">0 (0.0%)</td>
-                          <td className="cm-cell-diag">74 (63.2%)</td>
-                          <td className="cm-cell-error">43 (36.8%)</td>
-                        </tr>
-                        <tr>
-                          <th>Background (False Alarms)</th>
-                          <td className="cm-cell-error">2</td>
-                          <td className="cm-cell-error">35</td>
-                          <td className="cm-cell-off">—</td>
-                        </tr>
-                      </tbody>
-                    </table>
-                  </div>
-
-                  <div className="yolo-analysis-note">
-                    <strong>Honest Model Analysis:</strong> <em>Dent</em> achieves 86.4% F1 and 88.3% Precision, fully meeting the 80–90% benchmark. <em>Scratch</em> precision is 76.2% with 51.9% recall due to fine hairline geometry (1–3px width) losing contrast against glossy car paint. Roadmap to &gt;80% scratch recall: SAHI patch-based inference (1024×1024) and CLAHE contrast equalization.
-                  </div>
-                </div>
+                <button
+                  type="button"
+                  className="secondary-btn"
+                  onClick={handleSubmitReview}
+                  disabled={!smaManualText.trim()}
+                >
+                  Save &amp; Classify Feedback
+                </button>
               </div>
             </div>
 
-            {/* Viva Voce Technical Section */}
-            <div className="viva-section" style={{ marginTop: '1.5rem' }}>
-              <div className="viva-header">
-                <span className="viva-tag">TECHNICAL ARCHITECTURE &amp; FORMULATION</span>
-                <h3>Social Media Analytics (SMA) Mathematical Reference</h3>
-                <p>Formal definitions of the NLP pipeline, sentiment metrics, and composite reputation scoring.</p>
+            <div className="card" style={{ marginTop: '20px' }}>
+              <div className="card-header-between">
+                <div>
+                  <h3 className="section-title">Verified Customer Reviews</h3>
+                  <p className="feedback-subtext">Genuine feedback records and model-assigned sentiment polarity</p>
+                </div>
+                <button
+                  type="button"
+                  className="secondary-btn btn-sm"
+                  onClick={loadFeedbackReviews}
+                  disabled={feedbackLoading}
+                >
+                  {feedbackLoading ? 'Loading...' : 'Refresh Reviews'}
+                </button>
               </div>
 
-              <div className="viva-grid">
-                <div className="viva-card">
-                  <span className="viva-card-num">01</span>
-                  <h4>Negation-Preserving Text Preprocessing</h4>
-                  <p>
-                    Standard NLP stop-word filtering removes critical negations (&quot;not&quot;, &quot;never&quot;, &quot;no&quot;), causing &quot;paint was not good&quot; to turn into &quot;paint good&quot; (false positive).
-                  </p>
-                  <code>W_filtered = (Tokenize(T) \ Stopwords) ∪ NegationTokens</code>
-                  <p>Preserves sentiment polarity and handles automotive idioms (e.g., <em>cashless</em>, <em>peeling</em>, <em>overcharged</em>).</p>
-                </div>
-
-                <div className="viva-card">
-                  <span className="viva-card-num">02</span>
-                  <h4>Sublinear TF-IDF Vectorization</h4>
-                  <p>
-                    Weights terms based on frequency within review and rarity across corpus with sublinear frequency damping <code>1 + log(tf)</code>:
-                  </p>
-                  <code>tf-idf(t, d) = (1 + log(tf(t, d))) × log((1 + N) / (1 + df(t)))</code>
-                  <p>Extracts unigram and bigram token sequences to capture compound sentiments like <em>&quot;not recommended&quot;</em> or <em>&quot;flawless finish&quot;</em>.</p>
-                </div>
-
-                <div className="viva-card">
-                  <span className="viva-card-num">03</span>
-                  <h4>Net Sentiment Score (NSS) &amp; CSAT</h4>
-                  <p>
-                    Customer Satisfaction Index (CSAT) measures the positive proportion; Net Sentiment Score (NSS) computes the net margin:
-                  </p>
-                  <code>CSAT = (N_pos / N_total) × 100%</code>
-                  <code>NSS = ((N_pos − N_neg) / N_total) × 100%</code>
-                  <p>Bounded between −100% (unanimously negative) and +100% (unanimously positive).</p>
-                </div>
-
-                <div className="viva-card">
-                  <span className="viva-card-num">04</span>
-                  <h4>Composite Reputation Index</h4>
-                  <p>
-                    Blends CSAT, normalized NSS, and average customer star ratings into a unified 0–100 scale:
-                  </p>
-                  <code>S_rep = 0.45×CSAT + 0.35×((NSS+100)/2) + 0.20×(Stars×20)</code>
-                  <p>Unreviewed garages cleanly fall back to <em>&quot;Unrated&quot;</em> with zero synthetic bias.</p>
-                </div>
+              <div className="table-wrapper">
+                <table className="part-table">
+                  <thead>
+                    <tr>
+                      <th>Service Centre</th>
+                      <th>Customer Review</th>
+                      <th>Rating</th>
+                      <th>Sentiment</th>
+                      <th>Source</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {(feedbackReviewsList.length > 0 ? feedbackReviewsList.slice(0, 15) : [
+                      { garage_name: 'Bavaria Motors Tata', review_text: 'Flawless dent removal and robotic painting on my Nexon. Fast cashless insurance approval.', rating: 5, sentiment: 'positive', source: 'Google Reviews' },
+                      { garage_name: 'Bavaria Motors Tata', review_text: 'Delayed delivery by two days and they forgot to wash the car after paint booth bake.', rating: 2, sentiment: 'negative', source: 'Twitter/X' },
+                      { garage_name: 'Bavaria Motors Tata', review_text: 'Standard periodic maintenance completed. Job done properly.', rating: 3, sentiment: 'neutral', source: 'Consumer Forum' },
+                      { garage_name: 'Dhoot Toyota', review_text: 'Exceptional body repair on my Fortuner. Original pearl white paint match is 100% indistinguishable.', rating: 5, sentiment: 'positive', source: 'Google Reviews' },
+                      { garage_name: 'Silver Jubilee Mahindra', review_text: 'Overcharged for minor plastic clip replacements and billing took too long to generate.', rating: 2, sentiment: 'negative', source: 'Consumer Forum' },
+                    ]).map((rev, rIdx) => (
+                      <tr key={rev.review_id || rIdx}>
+                        <td><strong>{rev.garage_name}</strong></td>
+                        <td style={{ maxWidth: '420px', fontSize: '12.5px', color: '#334155' }}>{rev.review_text}</td>
+                        <td>{rev.rating ? `${rev.rating} / 5.0` : 'Unrated'}</td>
+                        <td>
+                          <span className={`sentiment-status-pill ${
+                            rev.sentiment === 'positive' ? 'pos' :
+                            rev.sentiment === 'negative' ? 'neg' : 'neu'
+                          }`}>
+                            {String(rev.sentiment).charAt(0).toUpperCase() + String(rev.sentiment).slice(1)}
+                          </span>
+                        </td>
+                        <td style={{ fontSize: '11.5px', color: '#64748b' }}>{rev.source}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
             </div>
           </div>

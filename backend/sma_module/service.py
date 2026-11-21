@@ -56,6 +56,14 @@ class SMAService:
 
             rep = self.get_garage_reputation(gid, gname, rating)
             item["smaSentiment"] = rep
+            item["customerSentiment"] = {
+                "hasReviewData": rep.get("hasReviewData", False),
+                "overallSentiment": rep.get("overallSentiment", "Unrated"),
+                "positivePct": rep.get("positivePct", 0.0),
+                "neutralPct": rep.get("neutralPct", 0.0),
+                "negativePct": rep.get("negativePct", 0.0),
+                "totalReviews": rep.get("totalReviews", 0),
+            }
             item["reputationScore"] = rep.get("reputationScore")
             item["csatScore"] = rep.get("customerSatisfactionScore")
             item["sentimentBadge"] = rep.get("sentimentBadge", "Unrated")

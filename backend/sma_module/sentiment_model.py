@@ -139,13 +139,28 @@ class SentimentModel:
 
         # Select Best Algorithm based on Validation Performance
         if svm_val_f1 > lr_val_f1:
-            self.classifier = svm_model
+            champion_cls = CalibratedClassifierCV(LinearSVC(C=1.0, class_weight="balanced", random_state=42))
             champion_name = "Support Vector Classifier (LinearSVC + Probability Calibration)"
         else:
-            self.classifier = lr_model
+            champion_cls = LogisticRegression(C=2.0, max_iter=1000, class_weight="balanced", random_state=42)
             champion_name = "Multinomial Logistic Regression (Balanced)"
 
-        # 3. Final Model Evaluation on the Untouched, Unseen Test Split
+        # Re-fit vectorizer and champion model on combined training and validation data (85% total)
+        X_train_full = X_train + X_val
+        y_train_full = y_train + y_val
+        self.vectorizer = TfidfVectorizer(
+            ngram_range=(1, 2),
+            min_df=1,
+            sublinear_tf=True,
+            max_features=3000,
+        )
+        X_train_full_vec = self.vectorizer.fit_transform(X_train_full)
+        X_test_vec = self.vectorizer.transform(X_test)
+
+        champion_cls.fit(X_train_full_vec, y_train_full)
+        self.classifier = champion_cls
+
+        # 3. Final Model Evaluation on the Untouched, Unseen Test Split (15%)
         y_pred = self.classifier.predict(X_test_vec)
         acc = float(accuracy_score(y_test, y_pred))
 

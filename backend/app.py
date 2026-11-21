@@ -1427,6 +1427,43 @@ def get_garage_sentiment_profile(garage_id: str, garage_name: Optional[str] = No
     return sma_svc.get_garage_reputation(garage_id, garage_name=garage_name)
 
 
+@app.get("/api/reviews")
+def get_all_customer_reviews(garage_id: Optional[str] = None, request: Request = None):
+    """Retrieves verified customer reviews, optionally filtered by garage."""
+    sma_svc: SMAService = getattr(request.app.state, "sma_service", None) if request and hasattr(request, "app") else None
+    if not sma_svc:
+        sma_svc = get_sma_service()
+    if garage_id:
+        reviews = sma_svc.manager.get_reviews_by_garage(garage_id)
+    else:
+        reviews = sma_svc.manager.get_all_reviews()
+    return {
+        "totalReviews": len(reviews),
+        "reviews": reviews,
+    }
+
+
+@app.post("/api/reviews/analyze")
+def analyze_review_text_alias(req: SMATextAnalyzeRequest, request: Request = None):
+    """Classifies sentiment of customer review text in real time."""
+    return analyze_review_sentiment(req, request=request)
+
+
+@app.post("/api/reviews/submit")
+def submit_customer_review_alias(req: SMAReviewSubmitRequest, request: Request = None):
+    """Adds a customer review, classifies its sentiment, and records it."""
+    return add_customer_review(req, request=request)
+
+
+@app.get("/api/reviews/metrics")
+def get_review_model_metrics(request: Request = None):
+    """Returns actual held-out test evaluation metrics for the sentiment classification model."""
+    sma_svc: SMAService = getattr(request.app.state, "sma_service", None) if request and hasattr(request, "app") else None
+    if not sma_svc:
+        sma_svc = get_sma_service()
+    return sma_svc.model.get_evaluation_metrics()
+
+
 @app.get("/api/yolo/performance")
 def get_yolo_performance():
     """Returns official per-class evaluation metrics, confusion matrix, and target analysis for YOLO damage detection."""
