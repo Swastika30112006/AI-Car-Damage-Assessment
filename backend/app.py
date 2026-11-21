@@ -667,6 +667,12 @@ async def predict_damage(
         vehicle_year=vehicle_year,
     )
 
+    overall_sev = (
+        (ann_overall.get("overallPredictedSeverity") if ann_overall else None)
+        or (processed_detections[0].get("severity") if processed_detections else "moderate")
+        or "moderate"
+    ).lower()
+
     # 5c. Reinforcement Learning (RL) Intelligent Repair Recommendation
     for d in processed_detections:
         d["rlRecommendation"] = predict_detection_repair_strategy(d, veh_info)
