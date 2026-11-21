@@ -1,0 +1,149 @@
+{
+  "model_status": "trained",
+  "training_timestamp": "2026-11-19T10:09:40Z",
+  "total_training_duration_seconds": 21.43,
+  "dataset_source": "AutoSure Curated Motor Insurance Collision Repair Schedule Dataset",
+  "total_records": 4235,
+  "train_samples": 2981,
+  "validation_samples": 410,
+  "test_samples": 844,
+  "feature_input_dim": 46,
+  "ann_architecture": {
+    "regressor": {
+      "model_type": "Feedforward Artificial Neural Network (ANN Regressor)",
+      "input_dimension": 46,
+      "layers": [
+        {
+          "layer": 1,
+          "type": "Linear",
+          "units": 64,
+          "activation": "ReLU",
+          "dropout": 0.1
+        },
+        {
+          "layer": 2,
+          "type": "Linear",
+          "units": 32,
+          "activation": "ReLU",
+          "dropout": 0.05
+        },
+        {
+          "layer": 3,
+          "type": "Linear",
+          "units": 16,
+          "activation": "ReLU",
+          "dropout": 0.0
+        },
+        {
+          "layer": 4,
+          "type": "Linear (Output)",
+          "units": 1,
+          "activation": "Linear"
+        }
+      ],
+      "target": "Estimated Repair Cost (INR)",
+      "total_parameters": 5633
+    },
+    "classifier": {
+      "model_type": "Feedforward Artificial Neural Network (ANN Classifier)",
+      "input_dimension": 46,
+      "layers": [
+        {
+          "layer": 1,
+          "type": "Linear",
+          "units": 64,
+          "activation": "ReLU",
+          "dropout": 0.1
+        },
+        {
+          "layer": 2,
+          "type": "Linear",
+          "units": 32,
+          "activation": "ReLU",
+          "dropout": 0.05
+        },
+        {
+          "layer": 3,
+          "type": "Linear",
+          "units": 16,
+          "activation": "ReLU",
+          "dropout": 0.0
+        },
+        {
+          "layer": 4,
+          "type": "Linear (Output)",
+          "units": 3,
+          "activation": "Softmax"
+        }
+      ],
+      "classes": [
+        "Minor",
+        "Moderate",
+        "Severe"
+      ],
+      "total_parameters": 5667
+    }
+  },
+  "regression_evaluation": {
+    "mae": 1089.93,
+    "mse": 3515833.64,
+    "rmse": 1875.06,
+    "r2": 0.8755,
+    "mape_percent": 16.15,
+    "sample_count": 844
+  },
+  "classification_evaluation": {
+    "accuracy": 0.9727,
+    "macro_precision": 0.9748,
+    "macro_recall": 0.9699,
+    "macro_f1": 0.9722,
+    "weighted_f1": 0.9728,
+    "confusion_matrix": [
+      [
+        186,
+        6,
+        0
+      ],
+      [
+        8,
+        422,
+        0
+      ],
+      [
+        0,
+        9,
+        213
+      ]
+    ],
+    "classes": [
+      "Minor",
+      "Moderate",
+      "Severe"
+    ],
+    "per_class": {
+      "Minor": {
+        "precision": 0.9588,
+        "recall": 0.9688,
+        "f1_score": 0.9637,
+        "support": 192
+      },
+      "Moderate": {
+        "precision": 0.9657,
+        "recall": 0.9814,
+        "f1_score": 0.9735,
+        "support": 430
+      },
+      "Severe": {
+        "precision": 1.0,
+        "recall": 0.9595,
+        "f1_score": 0.9793,
+        "support": 222
+      }
+    },
+    "sample_count": 844
+  },
+  "training_epochs": {
+    "cost_regressor": 48,
+    "severity_classifier": 27
+  }
+}

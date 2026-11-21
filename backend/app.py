@@ -29,6 +29,8 @@ from backend.insurance_engine import (
 from backend.repair_centre_service import geocode_city_or_area, search_nearby_repair_centres
 from backend.vehicle_recognizer import VehicleRecognitionEngine
 from backend.vehicles_catalog import VEHICLE_CATALOG, get_vehicle_info, list_supported_vehicles
+from backend.ann_module.predict import ANNDamagePredictor, get_ann_predictor
+from backend.ann_module.train import run_training_pipeline
 
 logger = logging.getLogger("autosure_app")
 logging.basicConfig(level=logging.INFO)
@@ -75,6 +77,7 @@ async def lifespan(app: FastAPI):
     app.state.cost_engine = CostPredictionEngine()
     app.state.component_mapper = ComponentDamageMapper()
     app.state.vehicle_recognizer = VehicleRecognitionEngine()
+    app.state.ann_predictor = get_ann_predictor()
     app.state.engine_type = "cv_fallback"
 
     if ULTRALYTICS_AVAILABLE:
@@ -139,6 +142,24 @@ class ClaimAnalyzeRequest(BaseModel):
     estimated_cost_max: float = Field(..., example=12000.0)
     vehicle_key: Optional[str] = Field(None, example="tata_nexon")
     image_dhash: Optional[str] = Field(None)
+
+
+class ANNPredictRequest(BaseModel):
+    make: Optional[str] = Field("Tata Motors", example="Tata Motors")
+    model: Optional[str] = Field("Nexon", example="Nexon")
+    category: Optional[str] = Field("Compact SUV", example="Compact SUV")
+    damage_type: str = Field("dent", example="dent")
+    component_category: Optional[str] = Field("bumper", example="bumper")
+    material_type: Optional[str] = Field("plastic", example="plastic")
+    normalized_damage_area: float = Field(4500.0, example=4500.0)
+    damage_area_pct: Optional[float] = Field(1.5, example=1.5)
+    total_damage_count: int = Field(1, example=1)
+    vehicle_age_years: float = Field(3.0, example=3.0)
+    detection_confidence: float = Field(0.85, example=0.85)
+    is_structural: int = Field(0, example=0)
+    segment_cost_tier: Optional[float] = Field(1.35, example=1.35)
+    hourly_labor_rate: Optional[float] = Field(700.0, example=700.0)
+    part_baseline_price: Optional[float] = Field(6800.0, example=6800.0)
 
 
 # ---------------------------------------------------------
@@ -208,12 +229,15 @@ def run_cv_fallback_damage_detector(image: np.ndarray) -> List[Dict[str, Any]]:
 
 @app.get("/api/health")
 def health(request: Request):
+    ann_pred = getattr(request.app.state, "ann_predictor", None) or get_ann_predictor()
     return {
         "status": "ok",
         "task": "segment",
         "engine": getattr(request.app.state, "engine_type", "cv_fallback"),
         "yoloAvailable": ULTRALYTICS_AVAILABLE,
         "vehicleRecognizerAvailable": hasattr(request.app.state, "vehicle_recognizer"),
+        "annModuleAvailable": True,
+        "annModelStatus": ann_pred.get_status_info()["status"],
         "database": "sqlite3_active",
         "supportedVehiclesCount": len(VEHICLE_CATALOG),
         "standardComponentsCount": len(STANDARD_VEHICLE_COMPONENTS),
@@ -523,6 +547,22 @@ async def predict_damage(
         cv2.rectangle(annotated, (bx1, max(0, by1 - th - 6)), (bx1 + tw + 6, max(th + 6, by1)), color, -1)
         cv2.putText(annotated, lbl_text, (bx1 + 3, max(th, by1 - 3)), cv2.FONT_HERSHEY_SIMPLEX, 0.42, (255, 255, 255), 1, cv2.LINE_AA)
 
+    # 5b. ANN Neural Network Severity & Cost Prediction
+    ann_predictor: ANNDamagePredictor = getattr(request.app.state, "ann_predictor", None) or get_ann_predictor()
+    for d in processed_detections:
+        d["annPrediction"] = ann_predictor.predict_instance(
+            detection=d,
+            vehicle_info=veh_info,
+            vehicle_year=vehicle_year,
+            total_detections=len(processed_detections),
+        )
+
+    ann_overall = ann_predictor.predict_overall(
+        detections=processed_detections,
+        vehicle_info=veh_info,
+        vehicle_year=vehicle_year,
+    )
+
     # 6. Overall Insurance Calculation & Anomaly Checks
     veh_age = max(0, 2026 - (vehicle_year or 2023))
 
@@ -598,6 +638,7 @@ async def predict_damage(
                 else "Machine Learning (Random Forest) + General Segment Baseline"
             ),
         },
+        "annPrediction": ann_overall,
         "insuranceClaim": overall_insurance,
         "anomalyFlags": anomaly_flags,
         "annotatedImage": b64_image,
@@ -716,3 +757,54 @@ def get_repair_centres(
 def get_recent_assessments(limit: int = 15):
     """Returns recent persistent vehicle assessment sessions from SQLite."""
     return list_recent_assessments(limit=limit)
+
+
+# ---------------------------------------------------------
+# Artificial Neural Network (ANN) Endpoints
+# ---------------------------------------------------------
+
+@app.get("/api/ann/status")
+def get_ann_model_status(request: Request):
+    """Returns ANN training status, layer architecture details, and held-out test evaluation metrics."""
+    predictor: ANNDamagePredictor = getattr(request.app.state, "ann_predictor", None) or get_ann_predictor()
+    return predictor.get_status_info()
+
+
+@app.post("/api/ann/predict")
+def predict_ann_damage(req: ANNPredictRequest, request: Request):
+    """
+    Standalone endpoint for direct ANN severity and repair-cost prediction
+    given structured damage and vehicle features.
+    """
+    predictor: ANNDamagePredictor = getattr(request.app.state, "ann_predictor", None) or get_ann_predictor()
+    det = {
+        "class": req.damage_type,
+        "confidence": req.detection_confidence,
+        "normalizedDamageAreaPixels": req.normalized_damage_area,
+        "componentCategory": req.component_category,
+        "componentId": req.component_category or "panel",
+    }
+    veh_mock = type("MockVehicle", (), {
+        "make": req.make,
+        "model": req.model,
+        "category": req.category,
+        "segment_cost_tier": req.segment_cost_tier or 1.25,
+        "hourly_labor_rate": req.hourly_labor_rate or 650.0,
+        "part_prices": {req.component_category or "panel": req.part_baseline_price or 6000.0},
+    })()
+    return predictor.predict_instance(
+        detection=det,
+        vehicle_info=veh_mock,
+        vehicle_year=max(1990, 2026 - int(req.vehicle_age_years)),
+        total_detections=req.total_damage_count,
+    )
+
+
+@app.post("/api/ann/train")
+def trigger_ann_training(epochs: int = Query(120), request: Request = None):
+    """Triggers ANN re-training on curated collision repair records and updates live predictor."""
+    report = run_training_pipeline(epochs=epochs)
+    if request and hasattr(request.app.state, "ann_predictor"):
+        request.app.state.ann_predictor = ANNDamagePredictor()
+    return report
+

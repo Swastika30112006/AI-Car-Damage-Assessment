@@ -12,9 +12,14 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import joblib
 import numpy as np
-from sklearn.ensemble import GradientBoostingRegressor, RandomForestRegressor
-from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
-from sklearn.model_selection import train_test_split
+
+try:
+    from sklearn.ensemble import GradientBoostingRegressor, RandomForestRegressor
+    from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
+    from sklearn.model_selection import train_test_split
+    SKLEARN_AVAILABLE = True
+except Exception:
+    SKLEARN_AVAILABLE = False
 
 from backend.component_mapper import STANDARD_VEHICLE_COMPONENTS
 from backend.vehicles_catalog import VEHICLE_CATALOG, get_vehicle_info
@@ -114,6 +119,9 @@ class CostPredictionEngine:
                 return
             except Exception:
                 pass
+
+        if not SKLEARN_AVAILABLE:
+            return
 
         # Train new model
         X, y = self._generate_synthetic_benchmark_dataset()
