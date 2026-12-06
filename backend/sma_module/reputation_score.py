@@ -68,15 +68,19 @@ def calculate_garage_reputation(
     if pos_pct >= 65.0:
         overall_sentiment = "Mostly Positive"
         sentiment_badge = "Excellent Reputation"
+        sentiment_summary = f"{pos_pct}% positive feedback. Customers consistently commend repair quality and turnaround."
     elif neg_pct >= 40.0:
         overall_sentiment = "Mostly Negative"
         sentiment_badge = "Needs Improvement"
+        sentiment_summary = f"{neg_pct}% negative feedback. Frequent concerns reported regarding wait times or communication."
     elif pos_pct >= 45.0:
         overall_sentiment = "Moderately Positive"
         sentiment_badge = "Good Reputation"
+        sentiment_summary = f"{pos_pct}% positive feedback. Generally reliable service with balanced customer satisfaction."
     else:
         overall_sentiment = "Mixed / Neutral"
         sentiment_badge = "Mixed Feedback"
+        sentiment_summary = f"Mixed customer experiences ({pos_pct}% positive, {neg_pct}% negative)."
 
     # Composite Reputation Score (0 to 100)
     # Weights CSAT (70%) and baseline rating (30% if available)
@@ -102,6 +106,7 @@ def calculate_garage_reputation(
         "neutralPct": neu_pct,
         "overallSentiment": overall_sentiment,
         "sentimentBadge": sentiment_badge,
+        "sentimentSummary": sentiment_summary,
         "customerSatisfactionScore": csat,
         "netSentimentScore": nss,
         "reputationScore": reputation_score,

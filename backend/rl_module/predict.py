@@ -88,6 +88,11 @@ def predict_detection_repair_strategy(
         segment_multiplier=seg_mult,
     )
 
+    if recommendation.get("recommendation"):
+        recommendation["strategyName"] = recommendation["recommendation"].get("strategyName")
+        recommendation["shortReason"] = recommendation["recommendation"].get("shortReason")
+        recommendation["reason"] = recommendation["recommendation"].get("shortReason")
+
     return recommendation
 
 
@@ -140,25 +145,53 @@ def predict_overall_repair_strategy(
 
     # Determine primary global strategy
     if has_severe or has_structural:
+        strategy_name = "Professional Inspection"
+        short_reason = "Recommended professional inspection to ensure vehicle structural integrity and sensor calibration."
         primary_strategy = "Professional Safety Escalation & Comprehensive Structural Bench Alignment"
         primary_action_code = "INSPECTION_ESCALATION"
-        safety_notice = "CRITICAL: Severe damage or structural components detected. Comprehensive 3D frame measurement and ADAS recalibration required before cosmetic repair."
-    elif "Panel Replacement (New OEM Part)" in action_counts:
+        safety_notice = short_reason
+        repair_or_replace = "Inspection"
+    elif "Panel Replacement (New OEM Part)" in action_counts or "Component Replacement" in action_counts:
+        strategy_name = "Component Replacement"
+        short_reason = "Recommended component replacement due to extensive panel deformation beyond labor repair limits."
         primary_strategy = "Panel Replacement & Adjacent Panel Blend"
         primary_action_code = "REPLACEMENT"
-        safety_notice = "Replacement parts must be ordered and calibrated to OEM structural standards."
-    elif "Panel Repair (Denting & Metal Shaping)" in action_counts:
+        safety_notice = short_reason
+        repair_or_replace = "Replacement"
+    elif "Panel Repair" in action_counts or "Panel Repair (Denting & Metal Shaping)" in action_counts:
+        strategy_name = "Panel Repair"
+        short_reason = "Recommended panel repair. Bodyshop metal reshaping restores the original profile without full part replacement."
         primary_strategy = "Conventional Bodyshop Panel Reshaping & Paint Baking"
         primary_action_code = "PANEL_REPAIR"
-        safety_notice = "Standard bodywork procedure. Follow manufacturer paint baking and anti-corrosion sealing specs."
-    elif "Paintless Dent Repair (PDR)" in action_counts:
+        safety_notice = short_reason
+        repair_or_replace = "Repair"
+    elif "Repainting" in action_counts:
+        strategy_name = "Repainting"
+        short_reason = "Recommended repainting. Computerized basecoat and clearcoat refinishing restore paint depth and corrosion protection."
+        primary_strategy = "Full Panel Basecoat & UV Clearcoat Repainting"
+        primary_action_code = "REPAINTING"
+        safety_notice = short_reason
+        repair_or_replace = "Repair"
+    elif "Paintless Dent Repair (PDR)" in action_counts or "Paintless Dent Repair" in action_counts:
+        strategy_name = "Paintless Dent Repair"
+        short_reason = "Suitable for the detected minor dent. This option avoids repainting."
         primary_strategy = "Paintless Dent Repair (PDR) - Fast Non-Invasive Technique"
         primary_action_code = "PDR"
-        safety_notice = "Preserves original factory clearcoat. Zero structural alteration."
+        safety_notice = short_reason
+        repair_or_replace = "Repair"
     else:
+        strategy_name = "Scratch Removal"
+        short_reason = "Suitable for the detected surface scratch. Surface polishing and blending restore appearance."
         primary_strategy = "Cosmetic Surface Refinishing & Paint Restoration"
-        primary_action_code = "SCRATCH_REPAINT"
-        safety_notice = "Cosmetic clearcoat and basecoat blending."
+        primary_action_code = "SCRATCH_REMOVAL"
+        safety_notice = short_reason
+        repair_or_replace = "Repair"
+
+    # If exactly 1 detection, inherit that detection's specific dynamic short reason, strategy name, and repairOrReplacement
+    if len(per_detection_recs) == 1 and per_detection_recs[0].get("shortReason"):
+        short_reason = per_detection_recs[0]["shortReason"]
+        strategy_name = per_detection_recs[0].get("strategyName", strategy_name)
+        repair_or_replace = per_detection_recs[0].get("repairOrReplacement", repair_or_replace)
 
     # Format duration
     if max_duration < 8:
@@ -171,6 +204,10 @@ def predict_overall_repair_strategy(
 
     return {
         "status": "OPTIMAL_RECOMMENDATION",
+        "strategyName": strategy_name,
+        "repairOrReplacement": repair_or_replace,
+        "shortReason": short_reason,
+        "reason": short_reason,
         "primaryStrategy": primary_strategy,
         "primaryActionCode": primary_action_code,
         "safetyEscalationRequired": has_severe or has_structural,

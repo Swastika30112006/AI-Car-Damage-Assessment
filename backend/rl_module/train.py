@@ -20,7 +20,7 @@ if str(ROOT_DIR) not in sys.path:
 from backend.rl_module.action_space import ACTION_METADATA, ACTIONS
 from backend.rl_module.environment import VehicleRepairEnvironment
 from backend.rl_module.q_learning import QLearningAgent
-from backend.rl_module.state_space import TOTAL_STATES
+from backend.rl_module.state_space import TOTAL_STATES, decode_state
 
 SAVED_MODELS_DIR = Path(__file__).resolve().parent / "saved_models"
 DEFAULT_Q_TABLE_PATH = SAVED_MODELS_DIR / "q_table.json"
@@ -64,6 +64,15 @@ def train_q_learning_agent(
     epsilon_curve: List[float] = []
     action_counts: Dict[int, int] = {a: 0 for a in ACTIONS}
     window_size = 100
+
+    # 0. Comprehensive State-Action Space Exploration Sweeps
+    for sweep in range(25):
+        for s_idx in range(TOTAL_STATES):
+            s_tuple = decode_state(s_idx)
+            for a_id in ACTIONS:
+                env.reset(specific_state=s_tuple)
+                next_s, r, d, _ = env.step(a_id)
+                agent.update(s_idx, a_id, r, next_s, d)
 
     for ep in range(1, episodes + 1):
         # 1. Reset environment

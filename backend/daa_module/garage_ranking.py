@@ -227,6 +227,7 @@ def rank_garages(
             s_rating = 0.50
             item["rating"] = None
             item["hasRealRating"] = False
+            item["isRatingEstimated"] = True
             item["ratingDisplay"] = "Unrated"
 
         # --- C. Specialization Score (Do not invent services) ---
@@ -243,6 +244,7 @@ def rank_garages(
         hours_str = str(item.get("opening_hours") or "").lower()
         has_real_hours = bool(hours_str and hours_str not in ["not available", "none", ""])
         item["hasHoursData"] = has_real_hours
+        item["isAvailabilityEstimated"] = not has_real_hours
         if "24/7" in hours_str:
             s_avail = 1.0
         elif "mon-sun" in hours_str:

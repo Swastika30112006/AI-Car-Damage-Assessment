@@ -48,10 +48,10 @@ class ReviewDatasetManager:
         """Returns all loaded reviews."""
         return list(self.reviews)
 
-    def get_reviews_by_garage(self, garage_id: str) -> List[Dict[str, Any]]:
+    def get_reviews_by_garage(self, garage_id: Any) -> List[Dict[str, Any]]:
         """Finds all reviews belonging to a specific garage identifier."""
-        gid = garage_id.lower().strip()
-        return [r for r in self.reviews if r.get("garage_id", "").lower() == gid]
+        gid = str(garage_id).lower().strip()
+        return [r for r in self.reviews if str(r.get("garage_id", "")).lower() == gid]
 
     def add_review(
         self,

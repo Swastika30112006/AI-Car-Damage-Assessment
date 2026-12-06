@@ -227,10 +227,12 @@ def extract_structured_features(
     # Normalize damage type
     if "dent" in raw_class:
         damage_type = "dent"
-    elif "scratch" in raw_class:
+    elif "scratch" in raw_class or "scuff" in raw_class:
         damage_type = "scratch"
     elif "crack" in raw_class:
         damage_type = "crack"
+    elif "paint" in raw_class or "peel" in raw_class or "chip" in raw_class:
+        damage_type = "paint_peeling"
     elif "glass" in raw_class:
         damage_type = "glass_shatter"
     elif "lamp" in raw_class:
@@ -241,9 +243,17 @@ def extract_structured_features(
         damage_type = raw_class
 
     confidence = float(detection.get("confidence", 0.75))
-    area_px = float(detection.get("normalizedDamageAreaPixels", detection.get("area_pixels", 4500.0)))
-    # Damage area percentage relative to standard 640x640 frame (409,600 px)
-    area_pct = round(min(100.0, max(0.01, (area_px / 409600.0) * 100.0)), 3)
+    area_px = float(
+        detection.get(
+            "normalizedDamageAreaPixels",
+            detection.get("normalizedArea", detection.get("area_pixels", 4500.0)),
+        )
+    )
+    # Prefer actual pixel mask percentage of the original image when supplied
+    if detection.get("maskAreaPercent") is not None:
+        area_pct = round(min(100.0, max(0.01, float(detection["maskAreaPercent"]))), 4)
+    else:
+        area_pct = round(min(100.0, max(0.01, (area_px / 409600.0) * 100.0)), 3)
 
     # 3. Component attributes
     comp_id = str(detection.get("componentId", "general_panel")).lower().strip()

@@ -6,7 +6,7 @@
   "deployerAddress": "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266",
   "transactionHash": "0x8886dec25e28cc87944481402e05bffc4411264341bd7d59308b1537ad65e3cb",
   "blockNumber": 1,
-  "deployedAt": "2026-11-21T18:01:45.775Z",
+  "deployedAt": "2026-11-22T06:32:39.799Z",
   "rpcUrl": "http://127.0.0.1:8545",
   "abi": [
     {

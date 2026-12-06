@@ -6,10 +6,46 @@ node_modules-preserved-source/
 .vite-cache/
 dist/
 
+# Environment files
+.env
+.env.local
+.env.*.local
+
 # Python virtual environment & cache
 backend/.venv/
 **/__pycache__/
 *.pyc
 
-# Local backup directory
+# Local backup, Colab, and scratch directories (kept locally, excluded from Git)
 .project_backup/
+.backup_*/
+Car_Damage_Colab_Training/
+Car_Damage_Colab_Training.zip
+scratch/
+vite.config.js.preserved*
+
+# Heavy blockchain Node dependencies (keep blockchain/python and blockchain/config)
+blockchain/node_modules/
+blockchain/artifacts/
+blockchain/cache/
+
+# Training datasets & unused experiment runs (active weights remain tracked)
+backend/dataset/
+backend/dataset_prepared/
+/runs/
+backend/runs/car_damage_yolo26n_seg_test/
+backend/runs/yolo26n_seg_3epoch_test/
+backend/runs/yolo26n_seg_3epoch_test_restart/
+backend/runs/segment/runs/yolo26n_seg_22epoch_improved/
+backend/runs/segment/runs/yolo26n_seg_10epoch_finetune/weights/last.pt
+backend/runs/segment/runs/yolo26n_seg_10epoch_finetune/weights/best_10epoch_backup.pt
+backend/runs/segment/runs/yolo26n_seg_10epoch_finetune/*.png
+backend/runs/segment/runs/yolo26n_seg_10epoch_finetune/*.jpg
+backend/runs/segment/runs/yolo26n_seg_10epoch_finetune/*.yaml
+backend/runs/segment/runs/yolo26n_seg_10epoch_finetune/*.csv
+backend/yolo26n-seg.pt
+
+# Local database, Ultralytics settings, and training notebook
+backend/assessments.db
+Car_Damage_Colab_Training*.ipynb
+Ultralytics/

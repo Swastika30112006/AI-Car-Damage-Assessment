@@ -170,8 +170,10 @@ class InsuranceClaimEngine:
         is_zero_dep: bool = False,
         compulsory_deductible: int = 1000,
         voluntary_deductible: int = 0,
+        is_item_level: bool = False,
+        component_name: Optional[str] = None,
     ) -> Dict[str, Any]:
-        total_deductible = compulsory_deductible + voluntary_deductible
+        total_deductible = compulsory_deductible + voluntary_deductible if not is_item_level else 0
         dep_rate = cls.calculate_depreciation_rate(material_type, vehicle_age_years, is_zero_dep)
 
         parts_depreciation = int(round(parts_cost * dep_rate))
@@ -182,18 +184,44 @@ class InsuranceClaimEngine:
 
         claim_min = max(0, estimated_cost_range[0] - total_deductions_fixed)
         claim_max = max(0, estimated_cost_range[1] - total_deductions_fixed)
+        center_cost = (estimated_cost_range[0] + estimated_cost_range[1]) // 2
+        eligible_center = max(0, center_cost - total_deductions_fixed)
+        customer_payable_center = max(0, center_cost - eligible_center)
+        customer_payable_min = max(0, estimated_cost_range[0] - claim_max)
+        customer_payable_max = max(0, estimated_cost_range[1] - claim_min)
+
+        # Generate concise Explainable AI reason for UI
+        dep_pct = int(round(dep_rate * 100))
+        comp_str = component_name or "component"
+        mat_lower = material_type.lower()
+        if is_zero_dep:
+            short_expl = f"Zero-depreciation policy covers 100% of {comp_str} parts and labour with nil material depreciation."
+        elif "glass" in mat_lower:
+            short_expl = f"Glass replacement covered at 100% with nil depreciation under IRDAI schedules; fitment labour covered in full."
+        elif parts_cost > 0 and ("plastic" in mat_lower or "rubber" in mat_lower):
+            short_expl = f"50% IRDAI plastic depreciation deducted (Rs. {parts_depreciation:,}); 100% labour covered for {comp_str}."
+        elif parts_cost > 0:
+            short_expl = f"{dep_pct}% age-based metal depreciation deducted (Rs. {parts_depreciation:,}); 100% labour covered for {comp_str}."
+        elif paint_cost > 0:
+            short_expl = f"Panel repair labour covered at 100% with standard 25% paint material schedule deduction (Rs. {paint_material_deduction:,})."
+        else:
+            short_expl = f"Repair labour covered at 100% under standard comprehensive insurance policy."
 
         return {
             "estimatedClaimRange": [claim_min, claim_max],
+            "eligibleClaimAmount": eligible_center,
+            "customerPayable": customer_payable_center,
+            "customerPayableRange": [customer_payable_min, customer_payable_max],
             "grossEstimatedRepair": estimated_cost_range,
             "deductibleApplied": total_deductible,
             "partsDepreciation": parts_depreciation,
             "paintMaterialDeduction": paint_material_deduction,
             "isZeroDepPolicy": is_zero_dep,
-            "depreciationRatePercentage": int(round(dep_rate * 100)),
+            "depreciationRatePercentage": dep_pct,
+            "claimExplanation": short_expl,
             "policyConditions": (
-                f"{'Zero-Depreciation Add-on Active (Nil depreciation on parts)' if is_zero_dep else f'Standard Comprehensive ({int(round(dep_rate*100))}% depreciation on {material_type})'}. "
-                f"Compulsory deductible: ₹{compulsory_deductible}, Voluntary: ₹{voluntary_deductible}."
+                f"{'Zero-Depreciation Add-on Active (Nil depreciation on parts)' if is_zero_dep else f'Standard Comprehensive ({dep_pct}% depreciation on {material_type})'}. "
+                f"Compulsory deductible: Rs. {compulsory_deductible}, Voluntary: Rs. {voluntary_deductible}."
             ),
             "verificationItems": [
                 "Physical inspection by insurance surveyor / AI claim approval",

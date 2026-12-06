@@ -157,10 +157,15 @@ class RepairRecommendationAgent:
             days = round(est_duration_hours / 8.0)
             duration_str = f"{est_duration_hours:.0f} Hours ({days} - {days+1} Business Days)"
 
-        # 5. Generate engineering justification
+        # 5. Generate engineering justification and concise user reason
         justification = self._generate_justification(
             d_norm, s_norm, p_norm, v_norm, best_action_id, best_meta
         )
+        short_reason = self._generate_short_reason(
+            d_norm, s_norm, p_norm, best_action_id
+        )
+        strategy_name = best_meta.get("simplified_name", best_meta["name"])
+        repair_or_replace = best_meta.get("repair_or_replace", "Repair")
 
         # 6. Build alternative eligible actions
         alternatives = []
@@ -187,6 +192,10 @@ class RepairRecommendationAgent:
         return {
             "success": True,
             "status": "OPTIMAL_RECOMMENDATION",
+            "strategyName": strategy_name,
+            "shortReason": short_reason,
+            "reason": short_reason,
+            "repairOrReplacement": repair_or_replace,
             "state": {
                 "damageType": d_norm,
                 "severity": s_norm,
@@ -197,6 +206,10 @@ class RepairRecommendationAgent:
             },
             "recommendation": {
                 "actionId": best_action_id,
+                "strategyName": strategy_name,
+                "shortReason": short_reason,
+                "reason": short_reason,
+                "repairOrReplacement": repair_or_replace,
                 "actionName": best_meta["name"],
                 "actionCode": best_meta["code"],
                 "category": best_meta["category"],
@@ -219,6 +232,32 @@ class RepairRecommendationAgent:
             "simulationDisclaimer": "RL policy trained in simulated repair environment calibrated on OEM rate cards and body repair standards.",
         }
 
+    def _generate_short_reason(
+        self,
+        dtype: str,
+        sev: str,
+        part: str,
+        action_id: int,
+    ) -> str:
+        """Constructs a concise, professional reason based on Q-learning model output."""
+        part_clean = part.replace("_", " ").strip()
+        sev_clean = sev.lower().strip()
+        dtype_clean = dtype.lower().strip()
+
+        if action_id == 0:  # PDR
+            return f"Suitable for the detected {sev_clean} {dtype_clean}. Paintless repair restores the panel without repainting."
+        elif action_id == 1:  # Scratch Removal
+            return f"Suitable for the detected {sev_clean} {dtype_clean} on the {part_clean}. Surface polishing and clearcoat blending restore the finish."
+        elif action_id == 2:  # Panel Repair
+            return f"Recommended for the {sev_clean} {dtype_clean} on the {part_clean}. Panel reshaping restores the contour without full part replacement."
+        elif action_id == 3:  # Repainting
+            return f"Recommended for the {sev_clean} {dtype_clean} on the {part_clean}. Computerized basecoat and clearcoat refinishing restore paint depth."
+        elif action_id == 4:  # Component Replacement
+            return f"Recommended for the {sev_clean} {dtype_clean} on the {part_clean}. Component replacement is required due to severe material deformation."
+        elif action_id == 5:  # Professional Inspection
+            return f"Recommended professional inspection for the {sev_clean} damage on the {part_clean} to verify structural integrity and sensor calibration."
+        return f"Suitable for the detected {sev_clean} {dtype_clean} on the {part_clean}."
+
     def _generate_justification(
         self,
         dtype: str,
@@ -233,30 +272,36 @@ class RepairRecommendationAgent:
             return (
                 f"Paintless Dent Repair (PDR) is recommended as the optimal non-invasive strategy. "
                 f"Because the damage on the {part} is a {sev} dent without paint breach, PDR preserves "
-                f"the factory OEM clearcoat, avoids color-matching mismatches, minimizes vehicle downtime "
+                f"the factory OEM clearcoat, avoids color mismatches, minimizes vehicle downtime "
                 f"to under 4 hours, and saves up to 60% compared to conventional body filler work."
             )
-        elif action_id == 1:  # Panel Repair
+        elif action_id == 1:  # Scratch Removal
+            return (
+                f"Scratch Removal is selected as the direct target solution. "
+                f"The surface abrasions on the {part} are cosmetic clearcoat defects. "
+                f"Multi-stage machine compounding and panel blend will restore optical finish "
+                f"without requiring unnecessary structural panel teardown."
+            )
+        elif action_id == 2:  # Panel Repair
             return (
                 f"Conventional Panel Repair is selected because the {sev} {dtype} on the {part} involves "
                 f"moderate metal stretching that exceeds cold-repair PDR tolerances, but does not compromise the "
-                f"structural integrity of the vehicle. Stud pulling, contour leveling, and bake refinishing "
-                f"will restore the OEM profile without incurring the substantial cost of a full part replacement."
+                f"structural integrity of the vehicle. Stud pulling, contour leveling, and refinishing "
+                f"will restore the OEM profile without incurring the cost of full part replacement."
             )
-        elif action_id == 2:  # Scratch Removal
+        elif action_id == 3:  # Repainting
             return (
-                f"Scratch Removal & Surface Repainting is selected as the direct target solution. "
-                f"The surface abrasions on the {part} are cosmetic clearcoat/basecoat defects. "
-                f"Multi-stage machine compounding and panel blend will completely restore optical finish "
-                f"without requiring unnecessary structural panel teardown."
+                f"Professional Repainting is selected because the {sev} {dtype} on the {part} has breached "
+                f"the protective clearcoat or color layer. Complete booth refinishing with primer, basecoat, "
+                f"and UV clearcoat bake guarantees lasting corrosion resistance and factory color match."
             )
-        elif action_id == 3:  # Replacement
+        elif action_id == 4:  # Component Replacement
             return (
-                f"Panel Replacement is indicated because the {sev} {dtype} on the {part} has compromised "
+                f"Component Replacement is indicated because the {sev} {dtype} on the {part} has compromised "
                 f"the material structure beyond safe labor restoration limits. Attempting filler repairs on this "
                 f"severity would result in long-term micro-cracking and diminished crash safety."
             )
-        elif action_id == 4:  # Professional Inspection / Escalation
+        elif action_id == 5:  # Professional Inspection
             return (
                 f"Safety Escalation & Diagnostic Inspection is MANDATORY. Because this involves {sev} impact "
                 f"on the {part}, hidden crumple zone deformation, chassis misalignment, or ADAS radar sensor "

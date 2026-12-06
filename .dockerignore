@@ -1,0 +1,56 @@
+# Git & IDE metadata
+.git/
+.gitignore
+.vscode/
+.idea/
+
+# Local backups and archives
+.backup_*/
+.project_backup/
+Car_Damage_Colab_Training/
+Car_Damage_Colab_Training.zip
+scratch/
+
+# Node / Frontend files (deployed separately on Vercel)
+node_modules/
+node_modules-preserved/
+node_modules-preserved-source/
+.npm-cache/
+.vite-cache/
+dist/
+src/
+index.html
+package.json
+package-lock.json
+tsconfig.json
+vite.config.js*
+*.bat
+*.ps1
+
+# Python environments & caches
+backend/.venv/
+**/__pycache__/
+*.pyc
+*.pyo
+
+# Heavy blockchain Node tooling (keep blockchain/python and blockchain/config)
+blockchain/node_modules/
+blockchain/artifacts/
+blockchain/cache/
+blockchain/contracts/
+blockchain/scripts/
+blockchain/test/
+blockchain/package*.json
+blockchain/hardhat.config.*
+
+# Training datasets & unused experiment runs (keep active runtime models and datasets)
+backend/dataset/
+backend/dataset_prepared/
+runs/
+backend/runs/car_damage_yolo26n_seg_test/
+backend/runs/yolo26n_seg_3epoch_test/
+backend/runs/yolo26n_seg_3epoch_test_restart/
+backend/runs/segment/runs/yolo26n_seg_22epoch_improved/
+backend/runs/segment/runs/yolo26n_seg_10epoch_finetune/weights/last.pt
+backend/runs/segment/runs/yolo26n_seg_10epoch_finetune/weights/best_10epoch_backup.pt
+backend/yolo26n-seg.pt

@@ -11,11 +11,12 @@ Prioritizes:
 
 from typing import Any, Dict, Tuple
 from backend.rl_module.action_space import (
+    ACTION_COMPONENT_REPLACEMENT,
     ACTION_METADATA,
     ACTION_PANEL_REPAIR,
-    ACTION_PANEL_REPLACEMENT,
     ACTION_PDR,
     ACTION_PROFESSIONAL_INSPECTION,
+    ACTION_REPAINTING,
     ACTION_SCRATCH_REMOVAL,
     is_action_eligible,
 )
@@ -58,16 +59,13 @@ def compute_reward(
     is_eligible, reason = is_action_eligible(dtype, sev, p, vcat, action_id)
 
     if not is_eligible:
-        # Determine penalty severity
         is_structural = p == "structural"
         is_severe = sev == "severe"
 
         if (is_structural or is_severe) and action_id in [ACTION_PDR, ACTION_SCRATCH_REMOVAL]:
-            # Extremely hazardous under-repair (e.g. attempting cosmetic buffing on a collapsed chassis)
             penalty = -65.0
             safety_flag = "CRITICAL_SAFETY_VIOLATION"
-        elif sev == "minor" and action_id == ACTION_PANEL_REPLACEMENT:
-            # Extreme waste / insurance inflation
+        elif sev == "minor" and action_id == ACTION_COMPONENT_REPLACEMENT:
             penalty = -35.0
             safety_flag = "EXCESSIVE_OVER_REPAIR"
         else:
@@ -89,40 +87,49 @@ def compute_reward(
         }
         return penalty, breakdown
 
-    # 2. Technical Suitability Score S in [1.0, 10.0]
+    # 2. Technical Suitability Score in [1.0, 10.0]
     suitability_score = 5.0
     if dtype == "dent":
         if sev == "minor" and p in ["door", "hood", "fender", "panel"]:
             if action_id == ACTION_PDR:
-                suitability_score = 10.0  # Best: Non-invasive, preserves OEM factory paint
+                suitability_score = 10.0
             elif action_id == ACTION_PANEL_REPAIR:
-                suitability_score = 6.0   # Acceptable but unnecessary paint stripping
+                suitability_score = 6.0
         elif sev == "moderate":
             if action_id == ACTION_PANEL_REPAIR:
-                suitability_score = 9.5   # Best: Standard body reshaping
-            elif action_id == ACTION_PANEL_REPLACEMENT:
-                suitability_score = 7.0   # Valid if labor is high
+                suitability_score = 10.0
+            elif action_id == ACTION_REPAINTING:
+                suitability_score = 7.0
+            elif action_id == ACTION_COMPONENT_REPLACEMENT:
+                suitability_score = 6.5
         elif sev == "severe":
             if action_id == ACTION_PROFESSIONAL_INSPECTION:
-                suitability_score = 10.0  # Safety first
-            elif action_id == ACTION_PANEL_REPLACEMENT:
-                suitability_score = 9.0   # Replacement required
+                suitability_score = 10.0
+            elif action_id == ACTION_COMPONENT_REPLACEMENT:
+                suitability_score = 9.0
 
     elif dtype == "scratch":
-        if sev in ["minor", "moderate"]:
+        if sev == "minor":
             if action_id == ACTION_SCRATCH_REMOVAL:
-                suitability_score = 10.0  # Direct target action
-            elif action_id == ACTION_PANEL_REPAIR:
-                suitability_score = 6.5   # Full respray
+                suitability_score = 10.0
+            elif action_id == ACTION_REPAINTING:
+                suitability_score = 6.5
+        elif sev == "moderate":
+            if action_id == ACTION_PANEL_REPAIR:
+                suitability_score = 10.0
+            elif action_id == ACTION_REPAINTING:
+                suitability_score = 9.0
+            elif action_id == ACTION_SCRATCH_REMOVAL:
+                suitability_score = 6.0
         elif sev == "severe":
             if action_id == ACTION_PROFESSIONAL_INSPECTION:
-                suitability_score = 9.0
-            elif action_id == ACTION_PANEL_REPLACEMENT:
+                suitability_score = 9.5
+            elif action_id == ACTION_COMPONENT_REPLACEMENT:
                 suitability_score = 8.5
 
     elif dtype in ["crack", "glass_breakage"]:
-        if action_id == ACTION_PANEL_REPLACEMENT:
-            suitability_score = 10.0      # Cracked panels/glass must be replaced
+        if action_id == ACTION_COMPONENT_REPLACEMENT:
+            suitability_score = 10.0
         elif action_id == ACTION_PROFESSIONAL_INSPECTION:
             suitability_score = 9.0
 
@@ -137,16 +144,15 @@ def compute_reward(
     if sev == "severe" or p == "structural":
         if action_id == ACTION_PROFESSIONAL_INSPECTION:
             safety_score = 10.0
-        elif action_id == ACTION_PANEL_REPLACEMENT:
+        elif action_id == ACTION_COMPONENT_REPLACEMENT:
             safety_score = 9.0
     elif action_id == ACTION_PDR and sev == "minor":
-        safety_score = 9.5  # Zero structural alteration
+        safety_score = 9.5
 
     # 4. Restored Quality Score in [0.0, 10.0]
     quality_score = float(outcome_quality * 10.0)
 
-    # 5. Cost Efficiency Score in [-5.0, +5.0]
-    # Reward cost proportional to damage, avoid rewarding dangerous penny-pinching
+    # 5. Cost Efficiency Score
     if simulated_cost < 3000:
         cost_score = 4.0
     elif simulated_cost < 8000:
@@ -156,7 +162,7 @@ def compute_reward(
     else:
         cost_score = 0.5
 
-    # 6. Time Efficiency Score in [0.0, 5.0]
+    # 6. Time Efficiency Score
     if simulated_duration <= 4.5:
         time_score = 4.5
     elif simulated_duration <= 16.0:
@@ -178,15 +184,14 @@ def compute_reward(
     breakdown = {
         "total_reward": round(total_reward, 2),
         "is_eligible": True,
-        "safety_flag": "PASSED_STANDARDS",
-        "reason": reason,
+        "safety_flag": "OPTIMAL_PROCEDURE",
+        "reason": "Procedure conforms to automotive repair safety and economic criteria.",
         "components": {
-            "safety_score": round(safety_score * W_SAFETY, 2),
-            "suitability_score": round(suitability_score * W_SUITABILITY, 2),
-            "quality_score": round(quality_score * W_QUALITY, 2),
-            "cost_score": round(cost_score * W_COST, 2),
-            "time_score": round(time_score * W_TIME, 2),
+            "safety_score": round(safety_score, 2),
+            "suitability_score": round(suitability_score, 2),
+            "quality_score": round(quality_score, 2),
+            "cost_score": round(cost_score, 2),
+            "time_score": round(time_score, 2),
         },
     }
-
-    return round(total_reward, 2), breakdown
+    return total_reward, breakdown

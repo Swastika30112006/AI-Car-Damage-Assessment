@@ -8,7 +8,7 @@ Write-Host "================================================================" -F
 Write-Host ""
 
 Write-Host "[1/3] Starting Python FastAPI Backend on http://127.0.0.1:8000 ..." -ForegroundColor Yellow
-Start-Process cmd.exe -ArgumentList "/k", "cd /d `"$ScriptDir`" && .\backend\.venv\Scripts\python.exe -m uvicorn backend.app:app --host 127.0.0.1 --port 8000"
+Start-Process cmd.exe -ArgumentList "/k", "cd /d `"$ScriptDir`" && python -m uvicorn backend.app:app --host 127.0.0.1 --port 8000"
 
 Write-Host "[2/3] Waiting for backend to initialize..." -ForegroundColor Yellow
 Start-Sleep -Seconds 3

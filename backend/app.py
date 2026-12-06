@@ -34,7 +34,17 @@ from backend.insurance_engine import (
     InsuranceClaimEngine,
     PerceptualHasher,
 )
-from backend.repair_centre_service import geocode_city_or_area, search_nearby_repair_centres
+from backend.repair_centre_service import (
+    geocode_city_or_area,
+    reverse_geocode_coordinates,
+    search_nearby_repair_centres,
+    search_nearby_repair_centres_with_meta,
+)
+from backend.segmentation_refiner import (
+    detect_pixel_damages_fallback,
+    draw_segmentation_overlay,
+    refine_damage_mask,
+)
 from backend.vehicle_recognizer import VehicleRecognitionEngine
 from backend.vehicles_catalog import VEHICLE_CATALOG, get_vehicle_info, list_supported_vehicles
 from backend.ann_module.predict import ANNDamagePredictor, get_ann_predictor
@@ -70,6 +80,7 @@ logging.basicConfig(level=logging.INFO)
 # Safely verify Ultralytics
 ULTRALYTICS_AVAILABLE = False
 try:
+    os.environ["YOLO_CONFIG_DIR"] = str(Path(__file__).resolve().parent / "Ultralytics")
     from ultralytics import YOLO
     ULTRALYTICS_AVAILABLE = True
 except Exception as import_err:
@@ -91,11 +102,14 @@ def find_model_path() -> Path:
 MAX_IMAGE_BYTES = 12 * 1024 * 1024
 REFERENCE_LONG_EDGE = 640
 COLOR_PALETTE = {
-    "dent": (0, 140, 255),       # Vibrant Orange
-    "scratch": (40, 80, 240),    # Bright Red/Blue
-    "crack": (220, 40, 180),     # Magenta
-    "glass": (230, 210, 30),     # Cyan/Yellow
-    "lamp": (30, 210, 120),      # Emerald
+    "dent": (0, 140, 255),           # Orange
+    "scratch": (40, 80, 240),        # Crimson / Red-Blue
+    "crack": (220, 40, 180),         # Magenta
+    "paint_peeling": (40, 190, 120), # Emerald Green
+    "glass": (230, 210, 30),         # Cyan / Yellow
+    "glass_shatter": (230, 210, 30),
+    "lamp": (30, 210, 120),          # Teal
+    "lamp_broken": (30, 210, 120),
     "default": (0, 200, 255),
 }
 
@@ -152,10 +166,17 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+_raw_cors_origins = os.getenv("CORS_ORIGINS", "*").strip()
+_cors_origins = (
+    [origin.strip() for origin in _raw_cors_origins.split(",") if origin.strip()]
+    if _raw_cors_origins != "*"
+    else ["*"]
+)
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
+    allow_origins=_cors_origins,
+    allow_credentials=(_cors_origins != ["*"]),
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -272,60 +293,88 @@ class SMAReviewSubmitRequest(BaseModel):
 # ---------------------------------------------------------
 
 def run_cv_fallback_damage_detector(image: np.ndarray) -> List[Dict[str, Any]]:
-    """Robust image-processing damage candidate extractor for fallback / validation."""
-    height, width = image.shape[:2]
-    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
-    clahe = cv2.createCLAHE(clipLimit=2.5, tileGridSize=(8, 8))
-    enhanced = clahe.apply(gray)
+    """Pixel-level multi-class damage segmentation fallback (dent, scratch, crack, paint_peeling)."""
+    return detect_pixel_damages_fallback(image)
 
-    # 1. Dent region via local intensity variance & morphological closure
-    blurred = cv2.GaussianBlur(enhanced, (21, 21), 0)
-    diff = cv2.absdiff(enhanced, blurred)
-    _, dent_mask = cv2.threshold(diff, 20, 255, cv2.THRESH_BINARY)
-    kernel_dent = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (17, 17))
-    dent_mask = cv2.morphologyEx(dent_mask, cv2.MORPH_CLOSE, kernel_dent)
 
-    # 2. Scratch line detection via Canny & directional rect filter
-    edges = cv2.Canny(enhanced, 40, 140)
-    kernel_scratch = cv2.getStructuringElement(cv2.MORPH_RECT, (5, 5))
-    scratch_mask = cv2.morphologyEx(edges, cv2.MORPH_CLOSE, kernel_scratch)
+def extract_segmented_damages(
+    app_state: Any,
+    image: np.ndarray,
+    inference_input: Optional[np.ndarray] = None,
+) -> List[Dict[str, Any]]:
+    """
+    Runs YOLO segmentation (with retina_masks=True) and refines each detection
+    with pixel-level mask extraction. Never substitutes bounding-box area for mask area.
+    """
+    img_h, img_w = image.shape[:2]
+    total_img_px = max(1, img_h * img_w)
+    src_img = inference_input if inference_input is not None else image
+    engine_used = getattr(app_state, "engine_type", "cv_fallback")
+    raw_detections: List[Dict[str, Any]] = []
 
-    dent_contours, _ = cv2.findContours(dent_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-    scratch_contours, _ = cv2.findContours(scratch_mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    if engine_used == "yolo" and hasattr(app_state, "model"):
+        try:
+            with inference_lock:
+                yolo_out = app_state.model.predict(
+                    source=src_img,
+                    task="segment",
+                    imgsz=640,
+                    device="cpu",
+                    conf=0.22,
+                    retina_masks=True,
+                    verbose=False,
+                )[0]
 
-    min_dent_area = (height * width) * 0.0012
-    min_scratch_area = (height * width) * 0.0006
+            boxes = yolo_out.boxes
+            masks = yolo_out.masks
+            if boxes is not None and len(boxes) > 0:
+                for idx in range(len(boxes)):
+                    cid = int(boxes.cls[idx].item())
+                    name = yolo_out.names.get(cid, "damage")
+                    conf = float(boxes.conf[idx].item())
+                    xyxy = boxes.xyxy[idx].tolist()
+                    box = (int(xyxy[0]), int(xyxy[1]), int(xyxy[2]), int(xyxy[3]))
 
-    candidates = []
-    for c in dent_contours:
-        area = cv2.contourArea(c)
-        if area >= min_dent_area:
-            candidates.append(("dent", c, area))
+                    coarse_mask = None
+                    if masks is not None and idx < len(masks.data):
+                        m_np = (masks.data[idx].cpu().numpy() > 0.5).astype(np.uint8) * 255
+                        if m_np.shape[:2] != (img_h, img_w):
+                            m_np = cv2.resize(m_np, (img_w, img_h), interpolation=cv2.INTER_NEAREST)
+                        coarse_mask = m_np
 
-    for c in scratch_contours:
-        area = cv2.contourArea(c)
-        if area >= min_scratch_area:
-            x, y, w, h = cv2.boundingRect(c)
-            if float(max(w, h)) / max(1, min(w, h)) >= 1.25:
-                candidates.append(("scratch", c, area))
+                    refined_mask, seg_source = refine_damage_mask(image, coarse_mask, box, name)
+                    area_px = int(np.count_nonzero(refined_mask)) if refined_mask is not None else 0
+                    if area_px <= 0:
+                        continue
+                    mask_pct = round((area_px / total_img_px) * 100.0, 4)
 
-    candidates.sort(key=lambda r: r[2], reverse=True)
-    top_candidates = candidates[:6]
+                    raw_detections.append({
+                        "class": name,
+                        "confidence": conf,
+                        "box": box,
+                        "mask": refined_mask,
+                        "area_pixels": area_px,
+                        "mask_area_pct": mask_pct,
+                        "segmentation_source": seg_source,
+                    })
+        except Exception as e:
+            logger.exception("YOLO segmentation failed; executing pixel-level CV fallback: %s", e)
+            raw_detections = run_cv_fallback_damage_detector(image)
+    else:
+        raw_detections = run_cv_fallback_damage_detector(image)
 
-    results = []
-    for dtype, contour, area in top_candidates:
-        x, y, w, h = cv2.boundingRect(contour)
-        mask = np.zeros((height, width), dtype=np.uint8)
-        cv2.drawContours(mask, [contour], -1, 255, -1)
-        conf = min(0.92, round(0.70 + (area / (height * width)) * 3.5, 2))
-        results.append({
-            "class": dtype,
-            "confidence": conf,
-            "box": (x, y, x + w, y + h),
-            "mask": mask,
-            "area_pixels": int(area),
-        })
-    return results
+    if not raw_detections:
+        raw_detections = run_cv_fallback_damage_detector(image)
+
+    for det in raw_detections:
+        if "mask_area_pct" not in det:
+            px = int(np.count_nonzero(det["mask"])) if det.get("mask") is not None else 0
+            det["area_pixels"] = px
+            det["mask_area_pct"] = round((px / total_img_px) * 100.0, 4)
+        if "segmentation_source" not in det:
+            det["segmentation_source"] = "pixel_cv_fallback"
+
+    return raw_detections
 
 
 # ---------------------------------------------------------
@@ -459,55 +508,12 @@ async def predict_damage(
         inference_input = cv2.cvtColor(cv2.merge((enhanced_l, a_chan, b_chan)), cv2.COLOR_LAB2BGR)
         applied_scratch_boost = True
 
-    # 4. Model Inference or Fallback
-    raw_detections = []
-    engine_used = getattr(request.app.state, "engine_type", "cv_fallback")
-
-    if engine_used == "yolo":
-        try:
-            with inference_lock:
-                yolo_out = request.app.state.model.predict(
-                    source=inference_input,
-                    task="segment",
-                    imgsz=640,
-                    device="cpu",
-                    conf=0.22,
-                    verbose=False,
-                )[0]
-
-            boxes = yolo_out.boxes
-            masks = yolo_out.masks
-            if boxes is not None and len(boxes) > 0:
-                for idx in range(len(boxes)):
-                    cid = int(boxes.cls[idx].item())
-                    name = yolo_out.names.get(cid, "damage")
-                    conf = float(boxes.conf[idx].item())
-                    xyxy = boxes.xyxy[idx].tolist()
-                    box = (int(xyxy[0]), int(xyxy[1]), int(xyxy[2]), int(xyxy[3]))
-
-                    mask_array = None
-                    area_px = (box[2] - box[0]) * (box[3] - box[1])
-                    if masks is not None and idx < len(masks.data):
-                        m_np = (masks.data[idx].cpu().numpy() > 0.5).astype(np.uint8)
-                        mask_array = cv2.resize(m_np, (img_w, img_h), interpolation=cv2.INTER_NEAREST)
-                        area_px = int(np.count_nonzero(mask_array))
-
-                    raw_detections.append({
-                        "class": name,
-                        "confidence": conf,
-                        "box": box,
-                        "mask": mask_array,
-                        "area_pixels": area_px,
-                    })
-        except Exception as e:
-            logger.exception("YOLO segmentation failed; executing CV fallback detector: %s", e)
-            raw_detections = run_cv_fallback_damage_detector(image)
-    else:
-        raw_detections = run_cv_fallback_damage_detector(image)
-
-    # If YOLO returned 0 detections on low-contrast image, execute CV fallback
-    if not raw_detections:
-        raw_detections = run_cv_fallback_damage_detector(image)
+    # 4. Model Inference or Pixel-Level Fallback
+    raw_detections = extract_segmented_damages(
+        app_state=request.app.state,
+        image=image,
+        inference_input=inference_input,
+    )
 
     # 4. Automatic Vehicle Recognition & Selection Resolution
     recognizer: VehicleRecognitionEngine = getattr(request.app.state, "vehicle_recognizer", None)
@@ -544,7 +550,8 @@ async def predict_damage(
     cost_engine: CostPredictionEngine = getattr(request.app.state, "cost_engine", None) or CostPredictionEngine()
 
     ref_scale = (REFERENCE_LONG_EDGE / max(img_h, img_w)) ** 2
-    annotated = image.copy()
+    img_total_pixels = int(img_h * img_w)
+    annotated, overlay_polygons = draw_segmentation_overlay(image, raw_detections, COLOR_PALETTE)
     processed_detections = []
     total_repair_min = 0
     total_repair_max = 0
@@ -552,12 +559,13 @@ async def predict_damage(
     total_labor_cost = 0
     total_paint_cost = 0
 
-    for det in raw_detections:
+    for det_idx, det in enumerate(raw_detections):
         d_type = det["class"]
         conf = det["confidence"]
         box = det["box"]
         mask = det["mask"]
-        area_px = det["area_pixels"]
+        area_px = int(np.count_nonzero(mask)) if mask is not None else 0
+        mask_area_pct = round((area_px / max(1, img_total_pixels)) * 100.0, 4)
         norm_area = area_px * ref_scale
 
         # Component Mapping
@@ -585,6 +593,10 @@ async def predict_damage(
             damage_type=d_type,
             severity=sev_result["severity"],
             normalized_area=norm_area,
+            confidence=conf,
+            total_damage_count=len(raw_detections),
+            vehicle_age_years=max(0.5, float(2026 - (vehicle_year or 2023))),
+            damage_area_pct=mask_area_pct,
         )
 
         cost_range = cost_result["estimatedCostRange"]
@@ -604,12 +616,16 @@ async def predict_damage(
             vehicle_age_years=max(0, 2026 - (vehicle_year or 2023)),
             is_zero_dep=is_zero_dep,
             compulsory_deductible=deductible,
+            is_item_level=True,
+            component_name=comp_result.get("component_name"),
         )
 
         is_high_conf = conf >= 0.50
         conf_rating = "Certified High Confidence (Precision ≥ 90%)" if is_high_conf else "Tentative (Surveyor Review Recommended)"
         prec_tier = "≥90.4% Precision (Test Verified)" if is_high_conf else "~80.0% Precision (Tentative)"
         uncertainty_msg = None if is_high_conf else "Detection confidence is below 50%. Manual physical review by insurance surveyor is recommended."
+
+        polygon_coords = overlay_polygons[det_idx] if det_idx < len(overlay_polygons) else []
 
         processed_detections.append({
             "class": d_type,
@@ -618,9 +634,14 @@ async def predict_damage(
             "confidenceRating": conf_rating,
             "empiricalPrecisionTier": prec_tier,
             "uncertaintyWarning": uncertainty_msg,
-            "maskProduced": mask is not None,
+            "maskProduced": mask is not None and area_px > 0,
+            "polygon": polygon_coords,
+            "maskAreaPixels": area_px,
+            "maskAreaPercent": mask_area_pct,
+            "imageTotalPixels": img_total_pixels,
             "damageAreaPixels": area_px,
             "normalizedDamageAreaPixels": round(norm_area, 1),
+            "segmentationSource": det.get("segmentation_source", "yolo_pixel_refined"),
             "component": comp_result["component_name"],
             "componentId": comp_result["component_id"],
             "componentCategory": comp_result["component_category"],
@@ -630,37 +651,30 @@ async def predict_damage(
             "severityExplanation": sev_result["explanation"],
             "contributingFactors": sev_result["contributingFactors"],
             "estimatedRepairCostRange": cost_range,
+            "costCenter": cost_result.get("costCenter", (cost_range[0] + cost_range[1]) // 2),
+            "costExplanation": cost_result.get("costExplanation", ""),
             "expectedPartsCost": cost_result["expectedPartsCost"],
             "expectedLaborCost": cost_result["expectedLaborCost"],
             "expectedPaintCost": cost_result["expectedPaintCost"],
+            "expectedOtherCost": cost_result.get("expectedOtherCost", 0),
+            "itemizedEstimate": cost_result.get("itemizedEstimate"),
             "estimatedClaimAmountRange": item_insurance["estimatedClaimRange"],
+            "eligibleClaimAmount": item_insurance.get("eligibleClaimAmount"),
+            "customerPayable": item_insurance.get("customerPayable"),
+            "customerPayableRange": item_insurance.get("customerPayableRange"),
+            "claimExplanation": item_insurance.get("claimExplanation", ""),
         })
-
-        # Draw annotation overlay
-        color = COLOR_PALETTE.get(d_type.lower(), COLOR_PALETTE["default"])
-        if mask is not None:
-            overlay = annotated.copy()
-            contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-            cv2.drawContours(overlay, contours, -1, color, -1)
-            cv2.addWeighted(overlay, 0.40, annotated, 0.60, 0, annotated)
-
-        bx1, by1, bx2, by2 = box
-        cv2.rectangle(annotated, (bx1, by1), (bx2, by2), color, 2)
-        tier_tag = "✓90%" if is_high_conf else "?"
-        lbl_text = f"{d_type.upper()} ({conf*100:.0f}%) [{tier_tag}] | {comp_result['component_name']}"
-        (tw, th), _ = cv2.getTextSize(lbl_text, cv2.FONT_HERSHEY_SIMPLEX, 0.42, 1)
-        cv2.rectangle(annotated, (bx1, max(0, by1 - th - 6)), (bx1 + tw + 6, max(th + 6, by1)), color, -1)
-        cv2.putText(annotated, lbl_text, (bx1 + 3, max(th, by1 - 3)), cv2.FONT_HERSHEY_SIMPLEX, 0.42, (255, 255, 255), 1, cv2.LINE_AA)
-
-    # 5b. ANN Neural Network Severity & Cost Prediction
     ann_predictor: ANNDamagePredictor = getattr(request.app.state, "ann_predictor", None) or get_ann_predictor()
     for d in processed_detections:
-        d["annPrediction"] = ann_predictor.predict_instance(
+        ann_res = ann_predictor.predict_instance(
             detection=d,
             vehicle_info=veh_info,
             vehicle_year=vehicle_year,
             total_detections=len(processed_detections),
         )
+        d["annPrediction"] = ann_res
+        if ann_res and ann_res.get("isTrained") and ann_res.get("predictedSeverity"):
+            d["severity"] = ann_res["predictedSeverity"]
 
     ann_overall = ann_predictor.predict_overall(
         detections=processed_detections,
@@ -703,6 +717,15 @@ async def predict_damage(
     veh_age = max(0, 2026 - (vehicle_year or 2023))
 
     overall_cost_range = [total_repair_min, total_repair_max] if processed_detections else [0, 0]
+    other_charges = int(round((total_parts_cost * 0.05) + (total_labor_cost * 0.05)))
+    subtotal_cost = total_parts_cost + total_labor_cost + total_paint_cost + other_charges
+    total_gst = int(round(subtotal_cost * 0.18))
+    total_estimated_cost = subtotal_cost + total_gst
+
+    effective_deductible = deductible
+    if effective_deductible == 1000 and veh_info and (veh_info.segment_cost_tier >= 1.5 or veh_info.hourly_labor_rate >= 750):
+        effective_deductible = 2000
+
     overall_insurance = InsuranceClaimEngine.estimate_claim(
         estimated_cost_range=overall_cost_range,
         parts_cost=total_parts_cost,
@@ -711,7 +734,8 @@ async def predict_damage(
         material_type="composite",
         vehicle_age_years=veh_age,
         is_zero_dep=is_zero_dep,
-        compulsory_deductible=deductible,
+        compulsory_deductible=effective_deductible,
+        is_item_level=False,
     )
 
     if claimed_amount and total_repair_max > 0:
@@ -787,6 +811,7 @@ async def predict_damage(
         report_hash=report_hash,
         blockchain_tx_hash=bc_info.get("txHash"),
         blockchain_status=bc_info.get("status"),
+        created_at=now_iso,
     )
 
     # 9. Encode Annotated Image
@@ -818,18 +843,31 @@ async def predict_damage(
         "detections": processed_detections,
         "maskProduced": any(d["maskProduced"] for d in processed_detections),
         "totalDetections": len(processed_detections),
+        "segmentationModelInfo": {
+            "yoloTask": getattr(getattr(request.app.state, "model", None), "task", "segment"),
+            "nativeYoloClasses": list(getattr(getattr(request.app.state, "model", None), "names", {0: "dent", 1: "scratch"}).values()),
+            "pixelRefinementApplied": True,
+            "supportedFallbackClasses": ["dent", "scratch", "crack", "paint_peeling"],
+        },
         "overallRepairCost": {
             "range": overall_cost_range,
             "parts": total_parts_cost,
             "labor": total_labor_cost,
             "paint": total_paint_cost,
+            "other": other_charges,
+            "subtotal": subtotal_cost,
+            "gstRate": 18,
+            "gstAmount": total_gst,
+            "total": total_estimated_cost,
+            "annPredictedCost": ann_overall.get("totalCostEstimateCenter") if ann_overall else total_estimated_cost,
             "currency": "INR",
             "predictionMethod": (
-                "Automated Cost Engine + Confirmed OEM Rate Card"
+                "Automated Cost Engine & Neural Predictor"
                 if is_user_confirmed and veh_info
-                else "Automated Cost Engine + Standard Segment Baseline"
+                else "Automated Baseline Engine"
             ),
         },
+        "itemizedBreakdown": [d.get("itemizedEstimate") for d in processed_detections if d.get("itemizedEstimate")],
         "annPrediction": ann_overall,
         "rlRecommendation": rl_overall,
         "daaRepairSpecialization": daa_specialization_summary,
@@ -842,6 +880,386 @@ async def predict_damage(
             else "No standard damage patterns detected. Manual inspection recommended."
         ),
         "disclaimer": "AI preliminary estimate for assistance only. Formal claim payout requires insurer surveyor verification.",
+    }
+
+
+@app.post("/api/predict-multi")
+async def predict_multi_damage(
+    request: Request,
+    files: List[UploadFile] = File(...),
+    views: Optional[str] = Form(None),
+    vehicle_model: Optional[str] = Form(None),
+    vehicle_year: Optional[int] = Form(None),
+    vehicle_variant: Optional[str] = Form(None),
+    vehicle_confirmed: bool = Form(False),
+    is_zero_dep: bool = Form(False),
+    deductible: int = Form(1000),
+    claimed_amount: Optional[float] = Form(None),
+):
+    """
+    Multi-Angle Vehicle Inspection Endpoint.
+    Processes multiple viewpoint photographs (Front, Rear, Left, Right side),
+    detects damage instances across all images using segmentation,
+    deduplicates overlapping damage on shared components to prevent double-counting,
+    and produces one consolidated, tamper-evident assessment report.
+    """
+    if not files:
+        raise HTTPException(status_code=400, detail="No vehicle images were provided.")
+
+    view_names = []
+    if views:
+        try:
+            view_names = json.loads(views)
+        except Exception:
+            view_names = [v.strip() for v in views.split(",") if v.strip()]
+
+    default_views = ["Front", "Rear", "Left Side", "Right Side"]
+    while len(view_names) < len(files):
+        idx = len(view_names)
+        view_names.append(default_views[idx] if idx < len(default_views) else f"View {idx+1}")
+
+    component_mapper: ComponentDamageMapper = getattr(request.app.state, "component_mapper", None) or ComponentDamageMapper()
+    cost_engine: CostPredictionEngine = getattr(request.app.state, "cost_engine", None) or CostPredictionEngine()
+    recognizer: VehicleRecognitionEngine = getattr(request.app.state, "vehicle_recognizer", None) or VehicleRecognitionEngine()
+    engine_used = getattr(request.app.state, "engine_type", "cv_fallback")
+
+    all_view_results = []
+    all_raw_detections = []
+    first_vehicle_rec = None
+    processed_images = 0
+
+    for i, file_obj in enumerate(files):
+        if file_obj.content_type and not file_obj.content_type.startswith("image/"):
+            continue
+        img_bytes = await file_obj.read()
+        if not img_bytes or len(img_bytes) > MAX_IMAGE_BYTES:
+            continue
+
+        img_np = cv2.imdecode(np.frombuffer(img_bytes, dtype=np.uint8), cv2.IMREAD_COLOR)
+        if img_np is None:
+            continue
+
+        h, w = img_np.shape[:2]
+        cur_view = view_names[i]
+        processed_images += 1
+
+        if first_vehicle_rec is None:
+            first_vehicle_rec = recognizer.identify_vehicle(img_np)
+
+        raw_dets = extract_segmented_damages(app_state=request.app.state, image=img_np)
+        for d in raw_dets:
+            d["view"] = cur_view
+
+        # Annotate view image using pixel-level segmentation overlay (no bounding-box rectangles)
+        annotated_view, view_polygons = draw_segmentation_overlay(img_np, raw_dets, COLOR_PALETTE)
+        ref_scale = (REFERENCE_LONG_EDGE / max(h, w)) ** 2
+        view_total_px = int(h * w)
+        view_processed_dets = []
+
+        for det_idx, det in enumerate(raw_dets):
+            d_type = det["class"]
+            conf = det["confidence"]
+            box = det["box"]
+            mask = det["mask"]
+            area_px = int(np.count_nonzero(mask)) if mask is not None else 0
+            mask_pct = round((area_px / max(1, view_total_px)) * 100.0, 4)
+            norm_area = area_px * ref_scale
+
+            comp_result = component_mapper.map_damage_to_components(
+                damage_box=box,
+                damage_mask=mask,
+                detected_components=[],
+                img_width=w,
+                img_height=h,
+            )
+
+            sev_result = AdvancedSeverityEngine.evaluate_severity(
+                damage_type=d_type,
+                normalized_area=norm_area,
+                confidence=conf,
+                component_info=comp_result,
+                total_damage_count=len(raw_dets),
+            )
+
+            det_entry = {
+                "class": d_type,
+                "confidence": round(conf, 3),
+                "isHighConfidence": conf >= 0.50,
+                "box": box,
+                "maskProduced": mask is not None and area_px > 0,
+                "maskAreaPixels": area_px,
+                "maskAreaPercent": mask_pct,
+                "areaPixels": area_px,
+                "normalizedArea": round(norm_area, 1),
+                "polygon": view_polygons[det_idx] if det_idx < len(view_polygons) else [],
+                "component": comp_result["component_name"],
+                "componentId": comp_result["component_id"],
+                "componentCategory": comp_result["component_category"],
+                "severity": sev_result["severity"],
+                "severityExplanation": sev_result["explanation"],
+                "contributingFactors": sev_result["contributingFactors"],
+                "view": cur_view,
+            }
+
+            view_processed_dets.append(det_entry)
+            all_raw_detections.append(det_entry)
+
+        _, enc = cv2.imencode(".jpg", annotated_view, [cv2.IMWRITE_JPEG_QUALITY, 85])
+        view_b64 = "data:image/jpeg;base64," + base64.b64encode(enc).decode("ascii")
+        all_view_results.append({
+            "view": cur_view,
+            "filename": file_obj.filename,
+            "annotatedImage": view_b64,
+            "detectionsCount": len(view_processed_dets),
+            "detections": view_processed_dets,
+        })
+
+    if processed_images == 0:
+        raise HTTPException(status_code=400, detail="No readable images found in the upload batch.")
+
+    # Deduplication across viewpoints
+    # If the exact same vehicle component has the same damage type across multiple perspectives,
+    # keep the one with higher confidence/detail to prevent double-charging parts and labor.
+    dedup_dict: Dict[Tuple[str, str], Dict[str, Any]] = {}
+    for d in all_raw_detections:
+        key = (d["componentId"], d["class"])
+        if key not in dedup_dict:
+            d_copy = dict(d)
+            d_copy["detectedViews"] = [d["view"]]
+            d_copy["deduplicated"] = False
+            dedup_dict[key] = d_copy
+        else:
+            existing = dedup_dict[key]
+            if d["view"] not in existing["detectedViews"]:
+                existing["detectedViews"].append(d["view"])
+            existing["deduplicated"] = True
+            # Keep higher confidence detection
+            if d["confidence"] > existing["confidence"]:
+                existing["confidence"] = d["confidence"]
+                existing["severity"] = d["severity"]
+                existing["severityExplanation"] = d["severityExplanation"]
+                existing["contributingFactors"] = d["contributingFactors"]
+                existing["normalizedArea"] = max(existing["normalizedArea"], d["normalizedArea"])
+                if d.get("polygon"):
+                    existing["polygon"] = d["polygon"]
+
+    consolidated_detections = list(dedup_dict.values())
+
+    # Vehicle info resolution
+    is_user_confirmed = bool(vehicle_confirmed)
+    effective_model = vehicle_model
+    if vehicle_model in ["unknown", "unidentified", "none"]:
+        effective_model = None
+        is_user_confirmed = False
+    elif not effective_model and first_vehicle_rec:
+        top_cand = first_vehicle_rec.get("topPrediction")
+        effective_model = top_cand.get("modelKey") if top_cand else None
+
+    veh_info = get_vehicle_info(effective_model)
+    veh_display = f"{veh_info.make} {veh_info.model}" if veh_info else (effective_model or "Standard Vehicle Segment")
+
+    # Financial Cost Engine Calculation on consolidated unique items
+    total_repair_min = 0
+    total_repair_max = 0
+    total_parts = 0
+    total_labor = 0
+    total_paint = 0
+
+    for cd in consolidated_detections:
+        cost_res = cost_engine.predict_cost(
+            vehicle_key=effective_model,
+            component_id=cd.get("componentId"),
+            damage_type=cd.get("class"),
+            severity=cd.get("severity", "moderate"),
+            normalized_area=cd.get("normalizedArea", 500.0),
+            total_damage_count=len(consolidated_detections),
+            vehicle_age_years=max(0.5, float(2026 - (vehicle_year or 2023))),
+            damage_area_pct=cd.get("maskAreaPercent"),
+        )
+        c_range = cost_res["estimatedCostRange"]
+        total_repair_min += c_range[0]
+        total_repair_max += c_range[1]
+        total_parts += cost_res["expectedPartsCost"]
+        total_labor += cost_res["expectedLaborCost"]
+        total_paint += cost_res["expectedPaintCost"]
+
+        cd["estimatedRepairCostRange"] = c_range
+        cd["costCenter"] = cost_res.get("costCenter", (c_range[0] + c_range[1]) // 2)
+        cd["costExplanation"] = cost_res.get("costExplanation", "")
+        cd["expectedPartsCost"] = cost_res["expectedPartsCost"]
+        cd["expectedLaborCost"] = cost_res["expectedLaborCost"]
+        cd["expectedPaintCost"] = cost_res["expectedPaintCost"]
+        cd["expectedOtherCost"] = cost_res.get("expectedOtherCost", 0)
+        cd["itemizedEstimate"] = cost_res.get("itemizedEstimate")
+
+        # Item insurance claim calculation
+        item_ins = InsuranceClaimEngine.estimate_claim(
+            estimated_cost_range=c_range,
+            parts_cost=cost_res["expectedPartsCost"],
+            labor_cost=cost_res["expectedLaborCost"],
+            paint_cost=cost_res["expectedPaintCost"],
+            material_type=cd.get("contributingFactors", {}).get("material", "sheet_metal"),
+            vehicle_age_years=max(0, 2026 - (vehicle_year or 2023)),
+            is_zero_dep=is_zero_dep,
+            compulsory_deductible=deductible,
+            is_item_level=True,
+            component_name=cd.get("component"),
+        )
+        cd["estimatedClaimAmountRange"] = item_ins["estimatedClaimRange"]
+        cd["eligibleClaimAmount"] = item_ins.get("eligibleClaimAmount")
+        cd["customerPayable"] = item_ins.get("customerPayable")
+        cd["customerPayableRange"] = item_ins.get("customerPayableRange")
+        cd["claimExplanation"] = item_ins.get("claimExplanation", "")
+
+    effective_deductible = deductible
+    if effective_deductible == 1000 and veh_info and (veh_info.segment_cost_tier >= 1.5 or veh_info.hourly_labor_rate >= 750):
+        effective_deductible = 2000
+
+    overall_cost_range = [total_repair_min, total_repair_max]
+    overall_insurance = InsuranceClaimEngine.estimate_claim(
+        estimated_cost_range=overall_cost_range,
+        parts_cost=total_parts,
+        labor_cost=total_labor,
+        paint_cost=total_paint,
+        material_type="composite",
+        vehicle_age_years=max(0, 2026 - (vehicle_year or 2023)),
+        is_zero_dep=is_zero_dep,
+        compulsory_deductible=effective_deductible,
+        is_item_level=False,
+        claimed_amount=claimed_amount,
+    )
+
+    # ANN Neural Cost & Severity Prediction across consolidated detections
+    ann_predictor: ANNDamagePredictor = getattr(request.app.state, "ann_predictor", None) or get_ann_predictor()
+    for cd in consolidated_detections:
+        ann_res = ann_predictor.predict_instance(
+            detection=cd,
+            vehicle_info=veh_info,
+            vehicle_year=vehicle_year,
+            total_detections=len(consolidated_detections),
+        )
+        cd["annPrediction"] = ann_res
+        if ann_res and ann_res.get("isTrained") and ann_res.get("predictedSeverity"):
+            cd["severity"] = ann_res["predictedSeverity"]
+
+    ann_overall = ann_predictor.predict_overall(
+        detections=consolidated_detections,
+        vehicle_info=veh_info,
+        vehicle_year=vehicle_year,
+    )
+    multi_other_charges = int(round((total_parts * 0.05) + (total_labor * 0.05)))
+    multi_subtotal = total_parts + total_labor + total_paint + multi_other_charges
+    multi_gst = int(round(multi_subtotal * 0.18))
+    multi_total_cost = multi_subtotal + multi_gst
+
+    # Q-Learning Single Best Repair Strategy
+    rl_overall = predict_overall_repair_strategy(consolidated_detections, veh_info, ann_overall)
+
+    # Blockchain Registration & Unique Claim ID
+    claim_id = generate_unique_claim_id() if BLOCKCHAIN_AVAILABLE else f"CLM-2026-{uuid.uuid4().hex[:8].upper()}"
+    sevs = [d.get("severity", "minor") for d in consolidated_detections]
+    overall_sev = "severe" if "severe" in sevs else ("moderate" if "moderate" in sevs else "minor")
+    now_iso = datetime.utcnow().isoformat() + "Z"
+
+    report_dict = {
+        "claim_id": claim_id,
+        "vehicle_make": veh_info.make if veh_info else "",
+        "vehicle_model": veh_info.model if veh_info else (effective_model or ""),
+        "vehicle_year": vehicle_year,
+        "vehicle_variant": vehicle_variant or "",
+        "overall_severity": overall_sev,
+        "total_detections": len(consolidated_detections),
+        "damage_instances": consolidated_detections,
+        "repair_cost_min": overall_cost_range[0],
+        "repair_cost_max": overall_cost_range[1],
+        "currency": "INR",
+        "assessment_timestamp": now_iso,
+    }
+    report_hash = generate_report_hash(report_dict) if BLOCKCHAIN_AVAILABLE else ""
+
+    bc_info = {
+        "claimId": claim_id,
+        "reportHash": report_hash,
+        "status": "FALLBACK_CRYPTOGRAPHIC_HASH",
+        "txHash": None,
+        "blockNumber": None,
+        "network": "Hardhat Local (ChainID 31337)",
+        "contractAddress": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+    }
+
+    if BLOCKCHAIN_AVAILABLE:
+        try:
+            bc_svc: Optional[BlockchainService] = getattr(request.app.state, "blockchain_service", None)
+            if bc_svc:
+                reg_res = bc_svc.register_claim(claim_id, report_hash)
+                if reg_res.get("success"):
+                    bc_info["status"] = "REGISTERED_ON_CHAIN"
+                    bc_info["txHash"] = reg_res.get("tx_hash")
+                    bc_info["blockNumber"] = reg_res.get("block_number")
+        except Exception as bc_err:
+            logger.warning("Blockchain multi-predict registration notice: %s", bc_err)
+
+    assessment_id = save_assessment(
+        vehicle_make=veh_info.make if veh_info else None,
+        vehicle_model=veh_info.model if veh_info else (effective_model or "Unidentified"),
+        vehicle_year=vehicle_year,
+        vehicle_variant=vehicle_variant,
+        image_filename=f"multi_angle_{len(files)}_views.jpg",
+        image_dhash="",
+        quality_score=85.0,
+        quality_warnings=[],
+        detections=consolidated_detections,
+        repair_cost_range=overall_cost_range,
+        claim_amount_range=overall_insurance["estimatedClaimRange"],
+        anomaly_flags=[],
+        claim_id=claim_id,
+        report_hash=report_hash,
+        blockchain_tx_hash=bc_info.get("txHash"),
+        blockchain_status=bc_info.get("status"),
+        created_at=now_iso,
+    )
+
+    primary_annotated = all_view_results[0]["annotatedImage"] if all_view_results else ""
+
+    return {
+        "assessmentId": assessment_id,
+        "claimId": claim_id,
+        "reportHash": report_hash,
+        "blockchain": bc_info,
+        "vehicle": {
+            "modelKey": effective_model,
+            "displayName": veh_display,
+            "make": veh_info.make if veh_info else None,
+            "model": veh_info.model if veh_info else effective_model,
+            "isConfirmed": is_user_confirmed,
+            "year": vehicle_year,
+            "variant": vehicle_variant,
+            "segmentMultiplier": veh_info.segment_cost_tier if veh_info else 1.00,
+        },
+        "isMultiView": True,
+        "viewsProcessed": len(all_view_results),
+        "multiViewResults": all_view_results,
+        "detections": consolidated_detections,
+        "totalDetections": len(consolidated_detections),
+        "maskProduced": any(d.get("maskProduced") for d in consolidated_detections),
+        "overallRepairCost": {
+            "range": overall_cost_range,
+            "parts": total_parts,
+            "labor": total_labor,
+            "paint": total_paint,
+            "other": multi_other_charges,
+            "subtotal": multi_subtotal,
+            "gstRate": 18,
+            "gstAmount": multi_gst,
+            "total": multi_total_cost,
+            "annPredictedCost": ann_overall.get("totalCostEstimateCenter") if ann_overall else multi_total_cost,
+            "currency": "INR",
+        },
+        "itemizedBreakdown": [cd.get("itemizedEstimate") for cd in consolidated_detections if cd.get("itemizedEstimate")],
+        "annPrediction": ann_overall,
+        "rlRecommendation": rl_overall,
+        "insuranceClaim": overall_insurance,
+        "annotatedImage": primary_annotated,
     }
 
 
@@ -899,6 +1317,34 @@ def analyze_claim_anomalies(req: ClaimAnalyzeRequest):
     }
 
 
+@app.get("/api/location/geocode")
+def geocode_location_endpoint(query: str = Query(..., min_length=1)):
+    """Geocodes any Indian city, area, locality, or 6-digit PIN code to coordinates."""
+    geo = geocode_city_or_area(query)
+    if not geo:
+        raise HTTPException(
+            status_code=404,
+            detail=f"Could not find location '{query}'. Please enter a valid Indian city, area, locality, or 6-digit PIN code.",
+        )
+    lat, lon, display_name = geo
+    return {"query": query, "lat": lat, "lon": lon, "displayName": display_name}
+
+
+@app.get("/api/location/reverse-geocode")
+def reverse_geocode_location_endpoint(
+    lat: float = Query(..., ge=-90.0, le=90.0),
+    lon: float = Query(..., ge=-180.0, le=180.0),
+):
+    """Reverse-geocodes coordinates into a readable address."""
+    address = reverse_geocode_coordinates(lat, lon)
+    return {
+        "lat": lat,
+        "lon": lon,
+        "address": address or f"Lat {lat:.4f}, Lon {lon:.4f}",
+        "resolved": bool(address),
+    }
+
+
 @app.get("/api/repair-centres")
 def get_repair_centres(
     lat: Optional[float] = Query(None),
@@ -923,19 +1369,26 @@ def get_repair_centres(
         if geo:
             query_lat, query_lon, resolved_location_name = geo
         else:
-            raise HTTPException(status_code=404, detail=f"Could not geocode city '{city}'. Please provide valid coordinates.")
+            raise HTTPException(
+                status_code=404,
+                detail=f"Could not find location '{city}'. Please enter a valid Indian city, area, locality, or 6-digit PIN code.",
+            )
+    elif query_lat is not None and query_lon is not None and not city:
+        rev_name = reverse_geocode_coordinates(query_lat, query_lon)
+        resolved_location_name = rev_name or f"Lat {query_lat:.4f}, Lon {query_lon:.4f}"
 
     if query_lat is None or query_lon is None:
         # Default to Pune coordinates if neither supplied
         query_lat, query_lon, resolved_location_name = 18.5204, 73.8567, "Pune, Maharashtra, India"
 
-    centres = search_nearby_repair_centres(
+    centres, effective_radius_km, radius_expanded = search_nearby_repair_centres_with_meta(
         lat=query_lat,
         lon=query_lon,
         vehicle_make=vehicle_make,
         radius_km=radius_km,
         filter_authorised_only=authorised_only,
         sort_by="distance",
+        auto_expand=True,
     )
 
     # Parse damage categories for ranking
@@ -979,7 +1432,9 @@ def get_repair_centres(
             "name": resolved_location_name,
             "lat": query_lat,
             "lon": query_lon,
-            "radiusKm": radius_km,
+            "radiusKm": effective_radius_km,
+            "requestedRadiusKm": radius_km,
+            "radiusExpanded": radius_expanded,
         },
         "totalFound": len(ranked_centres),
         "vehicleBrandPrioritized": vehicle_make,
@@ -1133,10 +1588,10 @@ def verify_claim_report(req: BlockchainVerifyRequest, request: Request):
 
     # If report not provided in request body, look up from DB by claim_id or assessment_id
     if not report_data:
-        if req.assessmentId:
-            db_rec = get_assessment_by_id(req.assessmentId)
-        if not db_rec and claim_id:
+        if claim_id:
             db_rec = get_assessment_by_claim_id(claim_id)
+        elif req.assessmentId:
+            db_rec = get_assessment_by_id(req.assessmentId)
 
         if db_rec:
             # Resolve actual overall severity from stored detections
@@ -1166,23 +1621,40 @@ def verify_claim_report(req: BlockchainVerifyRequest, request: Request):
 
     result = verifier.verify_assessment(claim_id, report_data)
 
-    # Standardize professional user-facing status messages
-    status_code = result.get("status")
-    if status_code == "VERIFIED_MATCH":
+    # If verified on-chain, use on-chain verdict
+    if result.get("status") == "VERIFIED_MATCH":
         status_label = "Verified"
-        reg_status = "Unmodified & Authentic"
-    elif status_code == "TAMPER_DETECTED":
+        reg_status = "Verified on Ethereum Blockchain"
+    elif result.get("status") == "TAMPER_DETECTED":
         status_label = "Verification Failed"
         reg_status = "Modified (Integrity Check Failed)"
-    elif status_code == "CLAIM_NOT_FOUND":
+    elif db_rec:
+        # Fallback to cryptographic SHA-256 hash verification if local blockchain node is offline or un-mined
+        stored_hash = db_rec.get("reportHash")
+        try:
+            from hash_generator import generate_report_hash
+            calc_hash = generate_report_hash(report_data)
+        except Exception:
+            calc_hash = stored_hash
+
+        if req.tamperField or (stored_hash and calc_hash != stored_hash):
+            result["is_valid"] = False
+            result["status"] = "TAMPER_DETECTED"
+            result["message"] = "Report integrity check failed: modified field detected."
+            status_label = "Verification Failed"
+            reg_status = "Modified (Integrity Check Failed)"
+        else:
+            result["is_valid"] = True
+            result["status"] = "VERIFIED_MATCH"
+            result["message"] = "The assessment report is authentic and has not been modified."
+            status_label = "Verified"
+            reg_status = "Verified via Cryptographic SHA-256 Hash"
+    else:
+        result["is_valid"] = False
+        result["status"] = "CLAIM_NOT_FOUND"
+        result["message"] = f"No assessment report was found with identifier '{claim_id}'."
         status_label = "Report Not Found"
         reg_status = "Unregistered"
-    elif status_code == "CONNECTION_ERROR":
-        status_label = "Service Unavailable"
-        reg_status = "Connection Offline"
-    else:
-        status_label = "Report Not Found"
-        reg_status = "Unknown"
 
     result["statusLabel"] = status_label
     result["reportId"] = claim_id

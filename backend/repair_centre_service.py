@@ -13,8 +13,12 @@ from typing import Any, Dict, List, Optional, Tuple
 
 import requests
 
-OVERPASS_API_URL = "https://overpass-api.de/api/interpreter"
+OVERPASS_API_URLS = [
+    "https://overpass-api.de/api/interpreter",
+    "https://overpass.kumi.systems/api/interpreter",
+]
 NOMINATIM_SEARCH_URL = "https://nominatim.openstreetmap.org/search"
+NOMINATIM_REVERSE_URL = "https://nominatim.openstreetmap.org/reverse"
 HEADERS = {"User-Agent": "AutoSure-CarDamageAssessment/2.0 (contact: info@autosure-assessment.local)"}
 
 # Verified real dealership and workshop network for Indian metropolitan hubs
@@ -209,60 +213,414 @@ def haversine_distance_km(lat1: float, lon1: float, lat2: float, lon2: float) ->
     return r * c
 
 
-def geocode_city_or_area(query: str) -> Optional[Tuple[float, float, str]]:
-    """Geocodes an Indian city/locality name to (lat, lon, display_name) via OpenStreetMap Nominatim."""
-    try:
-        url = f"{NOMINATIM_SEARCH_URL}?q={requests.utils.quote(query + ', India')}&format=json&limit=1"
-        resp = requests.get(url, headers=HEADERS, timeout=5)
-        if resp.status_code == 200:
-            results = resp.json()
-            if results:
-                lat = float(results[0]["lat"])
-                lon = float(results[0]["lon"])
-                display = results[0].get("display_name", query)
-                return lat, lon, display
-    except Exception:
-        pass
+def _format_nominatim_address(addr: Dict[str, Any], fallback: str = "") -> str:
+    """Formats a concise, readable Indian address from Nominatim addressdetails."""
+    if not isinstance(addr, dict) or not addr:
+        return fallback
 
-    # Quick local lookup for common hubs
-    common_cities = {
-        "pune": (18.5204, 73.8567, "Pune, Maharashtra, India"),
-        "mumbai": (19.0760, 72.8777, "Mumbai, Maharashtra, India"),
-        "delhi": (28.6139, 77.2090, "New Delhi, Delhi, India"),
-        "bangalore": (12.9716, 77.5946, "Bengaluru, Karnataka, India"),
-        "bengaluru": (12.9716, 77.5946, "Bengaluru, Karnataka, India"),
-        "hyderabad": (17.3850, 78.4867, "Hyderabad, Telangana, India"),
-        "chennai": (13.0827, 80.2707, "Chennai, Tamil Nadu, India"),
-        "kolkata": (22.5726, 88.3639, "Kolkata, West Bengal, India"),
-    }
-    q = query.lower().strip()
-    for city_key, coords in common_cities.items():
-        if city_key in q:
-            return coords
+    locality = (
+        addr.get("neighbourhood")
+        or addr.get("suburb")
+        or addr.get("city_district")
+        or addr.get("quarter")
+        or addr.get("road")
+        or ""
+    )
+    city_part = (
+        addr.get("city")
+        or addr.get("town")
+        or addr.get("village")
+        or addr.get("hamlet")
+        or addr.get("municipality")
+        or addr.get("county")
+        or addr.get("state_district")
+        or ""
+    )
+    state = addr.get("state") or ""
+    postcode = addr.get("postcode") or ""
+
+    parts: List[str] = []
+    for p in (locality, city_part, state, postcode):
+        p_clean = str(p).strip()
+        if p_clean and p_clean not in parts:
+            parts.append(p_clean)
+
+    if parts:
+        return ", ".join(parts)
+    return fallback
+
+
+_PREFERRED_SETTLEMENT_TYPES = {
+    "city",
+    "town",
+    "village",
+    "hamlet",
+    "suburb",
+    "neighbourhood",
+    "quarter",
+    "municipality",
+    "postcode",
+    "locality",
+    "borough",
+    "residential",
+}
+
+
+def _select_best_nominatim_result(results: List[Dict[str, Any]], is_pincode: bool) -> Dict[str, Any]:
+    """
+    Selects the best Nominatim result, preferring city/town/village/locality/postcode
+    hits over broad state administrative centroids when both appear.
+    """
+    if len(results) == 1 or is_pincode:
+        return results[0]
+
+    for item in results:
+        addr_type = str(item.get("addresstype") or "").lower()
+        item_type = str(item.get("type") or "").lower()
+        if addr_type in _PREFERRED_SETTLEMENT_TYPES or item_type in _PREFERRED_SETTLEMENT_TYPES:
+            return item
+    return results[0]
+
+
+def geocode_city_or_area(query: str) -> Optional[Tuple[float, float, str]]:
+    """
+    Geocodes any Indian city, town, village, area, locality, state, district,
+    or valid 6-digit Indian PIN code (^[1-8]\\d{5}$) to (lat, lon, display_name).
+    """
+    clean_q = (query or "").strip()
+    if not clean_q:
+        return None
+
+    # Remove trailing ", India" if already present so countrycodes=in works cleanly
+    normalized_q = re.sub(r",?\s*india\s*$", "", clean_q, flags=re.IGNORECASE).strip() or clean_q
+
+    # Reject purely numeric queries that are not valid 6-digit Indian PIN codes (1xxxxx-8xxxxx)
+    if normalized_q.isdigit():
+        if not re.fullmatch(r"[1-8]\d{5}", normalized_q):
+            return None
+        is_pincode = True
+    else:
+        is_pincode = False
+
+    network_error = False
+    param_attempts: List[Dict[str, Any]] = []
+    if is_pincode:
+        param_attempts.append({
+            "postalcode": normalized_q,
+            "countrycodes": "in",
+            "format": "json",
+            "limit": 3,
+            "addressdetails": 1,
+        })
+        param_attempts.append({
+            "q": normalized_q,
+            "countrycodes": "in",
+            "format": "json",
+            "limit": 3,
+            "addressdetails": 1,
+        })
+    else:
+        param_attempts.append({
+            "q": normalized_q,
+            "countrycodes": "in",
+            "format": "json",
+            "limit": 5,
+            "addressdetails": 1,
+        })
+        param_attempts.append({
+            "q": f"{normalized_q}, India",
+            "format": "json",
+            "limit": 5,
+            "addressdetails": 1,
+        })
+
+    for params in param_attempts:
+        try:
+            resp = requests.get(NOMINATIM_SEARCH_URL, params=params, headers=HEADERS, timeout=8)
+            if resp.status_code == 200:
+                results = resp.json()
+                if results:
+                    top = _select_best_nominatim_result(results, is_pincode=is_pincode)
+                    lat = float(top["lat"])
+                    lon = float(top["lon"])
+                    display = _format_nominatim_address(
+                        top.get("address", {}),
+                        fallback=top.get("display_name", clean_q),
+                    )
+                    return lat, lon, display
+        except requests.RequestException:
+            network_error = True
+        except Exception:
+            pass
+
+    # Offline fallback ONLY when Nominatim is unreachable (e.g. air-gapped test sandbox)
+    if network_error:
+        offline_hubs = {
+            "pune": (18.5204, 73.8567, "Pune, Maharashtra, India"),
+            "mumbai": (19.0760, 72.8777, "Mumbai, Maharashtra, India"),
+            "delhi": (28.6139, 77.2090, "New Delhi, Delhi, India"),
+            "new delhi": (28.6139, 77.2090, "New Delhi, Delhi, India"),
+            "bangalore": (12.9716, 77.5946, "Bengaluru, Karnataka, India"),
+            "bengaluru": (12.9716, 77.5946, "Bengaluru, Karnataka, India"),
+            "hyderabad": (17.3850, 78.4867, "Hyderabad, Telangana, India"),
+            "chennai": (13.0827, 80.2707, "Chennai, Tamil Nadu, India"),
+            "kolkata": (22.5726, 88.3639, "Kolkata, West Bengal, India"),
+        }
+        q_lower = normalized_q.lower()
+        if q_lower in offline_hubs:
+            return offline_hubs[q_lower]
 
     return None
 
 
+def reverse_geocode_coordinates(lat: float, lon: float) -> Optional[str]:
+    """Reverse-geocodes latitude and longitude into a readable address via Nominatim."""
+    try:
+        resp = requests.get(
+            NOMINATIM_REVERSE_URL,
+            params={
+                "lat": lat,
+                "lon": lon,
+                "format": "jsonv2",
+                "addressdetails": 1,
+                "zoom": 16,
+            },
+            headers=HEADERS,
+            timeout=8,
+        )
+        if resp.status_code == 200:
+            data = resp.json()
+            addr = data.get("address", {})
+            road = addr.get("road") or addr.get("pedestrian") or ""
+            suburb = addr.get("neighbourhood") or addr.get("suburb") or addr.get("city_district") or ""
+            city_part = addr.get("city") or addr.get("town") or addr.get("village") or addr.get("state_district") or ""
+            state = addr.get("state") or ""
+            postcode = addr.get("postcode") or ""
+
+            parts: List[str] = []
+            for p in (road, suburb, city_part, state, postcode):
+                p_clean = str(p).strip()
+                if p_clean and p_clean not in parts:
+                    parts.append(p_clean)
+            if parts:
+                return ", ".join(parts)
+            if data.get("display_name"):
+                return str(data["display_name"])
+    except Exception:
+        pass
+    return None
+
+
+def _format_osm_address(tags: Dict[str, Any], address_obj: Optional[Dict[str, Any]] = None) -> str:
+    """Constructs an honest short address from OSM tags or Nominatim addressdetails."""
+    if tags.get("addr:full"):
+        return str(tags["addr:full"]).strip()
+
+    street_line = " ".join(
+        str(p).strip()
+        for p in (tags.get("addr:housenumber"), tags.get("addr:housename"), tags.get("addr:street"))
+        if p
+    ).strip()
+    locality = tags.get("addr:neighbourhood") or tags.get("addr:suburb") or ""
+    city = (
+        tags.get("addr:city")
+        or tags.get("addr:town")
+        or tags.get("addr:village")
+        or tags.get("addr:district")
+        or tags.get("addr:subdistrict")
+        or ""
+    )
+    state = tags.get("addr:state") or ""
+    postcode = tags.get("addr:postcode") or ""
+
+    parts: List[str] = []
+    for p in (street_line, locality, city, state, postcode):
+        p_clean = str(p).strip()
+        if p_clean and p_clean not in parts:
+            parts.append(p_clean)
+
+    if parts:
+        return ", ".join(parts)
+
+    if address_obj:
+        formatted = _format_nominatim_address(address_obj)
+        if formatted:
+            return formatted
+
+    if tags.get("address"):
+        return str(tags["address"]).strip()
+
+    return "Address details not listed on OpenStreetMap"
+
+
+def _extract_osm_services(tags: Dict[str, Any]) -> List[str]:
+    """Extracts only real service specializations explicitly tagged in OSM."""
+    service_labels = {
+        "service:vehicle:car_repair": "General Car Repair",
+        "service:vehicle:body_repair": "Collision & Body Repair",
+        "service:vehicle:painting": "Painting & Refinishing",
+        "service:vehicle:glass": "Glass Repair",
+        "service:vehicle:brakes": "Brake Service",
+        "service:vehicle:tyres": "Tyres & Wheel Care",
+        "service:vehicle:alignment": "Wheel Alignment",
+        "service:vehicle:inspection": "Vehicle Inspection",
+        "service:vehicle:oil_change": "Periodic Maintenance",
+        "service:vehicle:air_conditioning": "AC Service",
+        "service:vehicle:electrical": "Auto Electrical",
+    }
+    found: List[str] = []
+    for key, label in service_labels.items():
+        if str(tags.get(key, "")).lower() in ("yes", "true", "1"):
+            found.append(label)
+    return found
+
+
+def _build_osm_garage_item(
+    osm_id: str,
+    name: str,
+    c_lat: float,
+    c_lon: float,
+    tags: Dict[str, Any],
+    address_obj: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Creates a standardized garage dictionary from live OSM metadata without fabricating ratings."""
+    phone = tags.get("phone") or tags.get("contact:phone") or tags.get("contact:mobile") or "Not available"
+    opening_hours = tags.get("opening_hours", "Not available")
+    website = tags.get("website") or tags.get("contact:website")
+    brand = tags.get("brand") or tags.get("operator") or "Independent"
+    name_lower = name.lower()
+    is_auth = (
+        "authorised" in name_lower
+        or "authorized" in name_lower
+        or (brand != "Independent" and any(oem in name_lower for oem in ("tata", "toyota", "mahindra", "maruti", "nexa", "hyundai", "honda", "kia", "ford", "volkswagen", "skoda", "mg", "renault", "nissan")))
+    )
+
+    return {
+        "id": osm_id,
+        "name": name,
+        "brand": brand,
+        "is_authorised": is_auth,
+        "address": _format_osm_address(tags, address_obj),
+        "lat": float(c_lat),
+        "lon": float(c_lon),
+        "phone": phone,
+        "services": _extract_osm_services(tags),
+        "rating": None,
+        "review_count": 0,
+        "opening_hours": opening_hours,
+        "website": website,
+        "source": "OpenStreetMap Live",
+    }
+
+
+def _fetch_nominatim_nearby_garages(lat: float, lon: float, radius_km: float) -> List[Dict[str, Any]]:
+    """Queries Nominatim bounded POI search for car repair garages around (lat, lon)."""
+    search_radius = min(max(radius_km, 5.0), 75.0)
+    delta_lat = search_radius / 111.0
+    delta_lon = search_radius / (111.0 * max(0.2, math.cos(math.radians(lat))))
+    viewbox = f"{lon - delta_lon:.5f},{lat + delta_lat:.5f},{lon + delta_lon:.5f},{lat - delta_lat:.5f}"
+
+    results: List[Dict[str, Any]] = []
+    seen_ids = set()
+
+    for query_str in ("[shop=car_repair]", "car repair"):
+        try:
+            resp = requests.get(
+                NOMINATIM_SEARCH_URL,
+                params={
+                    "q": query_str,
+                    "countrycodes": "in",
+                    "viewbox": viewbox,
+                    "bounded": 1,
+                    "format": "json",
+                    "limit": 35,
+                    "addressdetails": 1,
+                    "extratags": 1,
+                },
+                headers=HEADERS,
+                timeout=8,
+            )
+            if resp.status_code != 200:
+                continue
+            data = resp.json()
+            if not isinstance(data, list):
+                continue
+
+            for item in data:
+                osm_cls = item.get("class", "")
+                osm_type = item.get("type", "")
+                if osm_cls not in ("shop", "amenity", "craft") or osm_type not in ("car_repair", "car"):
+                    continue
+
+                name = (item.get("name") or "").strip()
+                if not name:
+                    continue
+                name_lower = name.lower()
+                # Skip two-wheeler-only or generic road placeholders
+                if ("two wheeler" in name_lower or "bike" in name_lower) and "car" not in name_lower:
+                    continue
+                if name_lower in ("service road", "car repair", "garage"):
+                    continue
+
+                c_lat = item.get("lat")
+                c_lon = item.get("lon")
+                if not c_lat or not c_lon:
+                    continue
+
+                osm_id = f"osm_{item.get('osm_id', item.get('place_id'))}"
+                if osm_id in seen_ids:
+                    continue
+                seen_ids.add(osm_id)
+
+                extratags = item.get("extratags") or {}
+                address_obj = item.get("address") or {}
+                results.append(
+                    _build_osm_garage_item(
+                        osm_id=osm_id,
+                        name=name,
+                        c_lat=float(c_lat),
+                        c_lon=float(c_lon),
+                        tags=extratags,
+                        address_obj=address_obj,
+                    )
+                )
+        except Exception:
+            continue
+
+    return results
+
+
 def fetch_osm_repair_centres(lat: float, lon: float, radius_km: float = 15.0) -> List[Dict[str, Any]]:
-    """Live queries OpenStreetMap Overpass API for car repair workshops within radius."""
-    radius_meters = int(radius_km * 1000)
+    """
+    Live queries OpenStreetMap (Overpass API mirrors + Nominatim bounded POI search)
+    for real car repair workshops within radius.
+    """
+    radius_meters = int(min(max(radius_km, 1.0), 75.0) * 1000)
     query = f"""
     [out:json][timeout:10];
     (
       node["shop"="car_repair"](around:{radius_meters},{lat},{lon});
       way["shop"="car_repair"](around:{radius_meters},{lat},{lon});
+      node["amenity"="car_repair"](around:{radius_meters},{lat},{lon});
+      way["amenity"="car_repair"](around:{radius_meters},{lat},{lon});
+      node["craft"="car_repair"](around:{radius_meters},{lat},{lon});
+      way["craft"="car_repair"](around:{radius_meters},{lat},{lon});
     );
-    out center 25;
+    out center 40;
     """
-    try:
-        resp = requests.post(OVERPASS_API_URL, data={"data": query}, headers=HEADERS, timeout=8)
-        if resp.status_code == 200:
+    results: List[Dict[str, Any]] = []
+    seen_keys = set()
+
+    for overpass_url in OVERPASS_API_URLS:
+        try:
+            resp = requests.post(overpass_url, data={"data": query}, headers=HEADERS, timeout=4)
+            if resp.status_code != 200:
+                continue
             data = resp.json()
             elements = data.get("elements", [])
-            results = []
             for el in elements:
                 tags = el.get("tags", {})
-                name = tags.get("name")
+                name = (tags.get("name") or "").strip()
                 if not name:
                     continue
                 c_lat = el.get("lat") or el.get("center", {}).get("lat")
@@ -270,81 +628,77 @@ def fetch_osm_repair_centres(lat: float, lon: float, radius_km: float = 15.0) ->
                 if not c_lat or not c_lon:
                     continue
 
-                phone = tags.get("phone") or tags.get("contact:phone") or "Not available"
-                opening_hours = tags.get("opening_hours", "Not available")
-                website = tags.get("website", None)
-                brand = tags.get("brand", "Independent")
-                street = tags.get("addr:street", "")
-                city = tags.get("addr:city", "")
-                address = f"{street}, {city}".strip(", ") or tags.get("address", "Nearby local address")
+                norm_name = re.sub(r"\s+", " ", name.lower())
+                dedup_key = f"{norm_name}_{round(float(c_lat), 3)}_{round(float(c_lon), 3)}"
+                if dedup_key in seen_keys:
+                    continue
+                seen_keys.add(dedup_key)
 
-                results.append({
-                    "id": f"osm_{el.get('id')}",
-                    "name": name,
-                    "brand": brand,
-                    "is_authorised": "authorised" in name.lower() or "authorized" in name.lower() or brand != "Independent",
-                    "address": address,
-                    "lat": float(c_lat),
-                    "lon": float(c_lon),
-                    "phone": phone,
-                    "services": ["Collision Repair", "Denting & Painting", "General Maintenance"],
-                    "rating": 4.0,  # Neutral default for OSM
-                    "review_count": 25,
-                    "opening_hours": opening_hours,
-                    "website": website,
-                    "source": "OpenStreetMap Live",
-                })
-            return results
-    except Exception:
-        pass
-    return []
+                results.append(
+                    _build_osm_garage_item(
+                        osm_id=f"osm_{el.get('id')}",
+                        name=name,
+                        c_lat=float(c_lat),
+                        c_lon=float(c_lon),
+                        tags=tags,
+                    )
+                )
+            if results:
+                break
+        except Exception:
+            continue
+
+    # Complement or fallback with Nominatim bounded POI search if Overpass failed or returned few items
+    if len(results) < 5:
+        nom_results = _fetch_nominatim_nearby_garages(lat, lon, radius_km)
+        for item in nom_results:
+            norm_name = re.sub(r"\s+", " ", item["name"].lower())
+            dedup_key = f"{norm_name}_{round(item['lat'], 3)}_{round(item['lon'], 3)}"
+            if dedup_key not in seen_keys:
+                seen_keys.add(dedup_key)
+                results.append(item)
+
+    return results
 
 
-def search_nearby_repair_centres(
+def _filter_and_enrich_candidates(
+    candidates: List[Dict[str, Any]],
     lat: float,
     lon: float,
-    vehicle_make: Optional[str] = None,
-    radius_km: float = 25.0,
-    filter_authorised_only: bool = False,
-    sort_by: str = "distance",  # distance, rating
+    radius_km: float,
+    vehicle_make: Optional[str],
+    filter_authorised_only: bool,
+    sort_by: str,
 ) -> List[Dict[str, Any]]:
-    """
-    Finds real repair centres within radius, calculating distance, travel time,
-    prioritizing authorised centres for the selected vehicle make, and attaching map links.
-    """
-    # 1. Gather candidates from verified network + live OSM
-    candidates = list(VERIFIED_AUTHORISED_CENTRES)
-    osm_results = fetch_osm_repair_centres(lat, lon, radius_km)
-    candidates.extend(osm_results)
-
-    enriched = []
+    enriched: List[Dict[str, Any]] = []
+    seen_keys = set()
     seen_names = set()
-
     make_clean = vehicle_make.lower().strip() if vehicle_make else ""
 
     for centre in candidates:
-        c_lat = centre["lat"]
-        c_lon = centre["lon"]
+        c_lat = float(centre["lat"])
+        c_lon = float(centre["lon"])
         dist = haversine_distance_km(lat, lon, c_lat, c_lon)
 
-        # Allow slight buffer for metropolitan clusters
-        if dist > radius_km and dist > 35.0:
+        if dist > radius_km:
             continue
 
         c_name = centre["name"]
-        if c_name in seen_names:
+        c_name_norm = re.sub(r"\s+", " ", c_name.strip().lower())
+        spatial_key = f"{c_name_norm}_{round(c_lat, 3)}_{round(c_lon, 3)}"
+        if spatial_key in seen_keys or c_name_norm in seen_names:
             continue
-        seen_names.add(c_name)
 
         c_brand = centre.get("brand", "")
-        # Prioritization score
         is_make_match = make_clean and (make_clean in c_brand.lower() or make_clean in c_name.lower())
         is_auth = centre.get("is_authorised", False)
 
         if filter_authorised_only and not is_auth:
             continue
 
-        # Travel time estimate (~25 km/h urban speed)
+        seen_keys.add(spatial_key)
+        seen_names.add(c_name_norm)
+
         est_minutes = max(5, int(round((dist / 25.0) * 60)))
         travel_time_str = f"{est_minutes} mins" if est_minutes < 60 else f"{est_minutes // 60}h {est_minutes % 60}m"
 
@@ -359,11 +713,91 @@ def search_nearby_repair_centres(
         item["isBrandMatch"] = bool(is_make_match)
         enriched.append(item)
 
-    # Sorting
     if sort_by == "rating":
-        enriched.sort(key=lambda x: (x.get("isBrandMatch", False), x.get("rating", 0)), reverse=True)
-    else:  # default distance
-        # Prioritize brand match if selected, then distance
-        enriched.sort(key=lambda x: (not x.get("isBrandMatch", False), x["distanceKm"]))
+        enriched.sort(key=lambda x: ((x.get("rating") or 0.0), -x["distanceKm"]), reverse=True)
+    else:
+        # Strict ascending distance (nearest to farthest), tie-breaking on brand match
+        enriched.sort(key=lambda x: (x["distanceKm"], not x.get("isBrandMatch", False)))
 
+    return enriched
+
+
+def search_nearby_repair_centres_with_meta(
+    lat: float,
+    lon: float,
+    vehicle_make: Optional[str] = None,
+    radius_km: float = 15.0,
+    filter_authorised_only: bool = False,
+    sort_by: str = "distance",
+    auto_expand: bool = True,
+    min_results: int = 5,
+    max_radius_km: float = 75.0,
+) -> Tuple[List[Dict[str, Any]], float, bool]:
+    """
+    Finds real repair centres around (lat, lon), progressively expanding the search
+    radius when fewer than `min_results` garages are found (up to `max_radius_km`),
+    while deduplicating combined candidates.
+    Returns (garages, effective_radius_km, radius_expanded).
+    """
+    initial_radius = max(1.0, float(radius_km))
+    radius_steps = [initial_radius]
+    if auto_expand:
+        for step in (25.0, 45.0, 75.0):
+            if initial_radius < step <= max_radius_km:
+                radius_steps.append(step)
+
+    combined_candidates: List[Dict[str, Any]] = list(VERIFIED_AUTHORISED_CENTRES)
+    seen_candidate_ids = {c["id"] for c in combined_candidates if c.get("id")}
+    effective_radius = initial_radius
+    enriched: List[Dict[str, Any]] = []
+
+    for step_r in radius_steps:
+        effective_radius = step_r
+        osm_results = fetch_osm_repair_centres(lat, lon, step_r)
+        for item in osm_results:
+            iid = item.get("id")
+            if iid and iid in seen_candidate_ids:
+                continue
+            if iid:
+                seen_candidate_ids.add(iid)
+            combined_candidates.append(item)
+
+        enriched = _filter_and_enrich_candidates(
+            candidates=combined_candidates,
+            lat=lat,
+            lon=lon,
+            radius_km=step_r,
+            vehicle_make=vehicle_make,
+            filter_authorised_only=filter_authorised_only,
+            sort_by=sort_by,
+        )
+        if len(enriched) >= min_results or not auto_expand:
+            break
+
+    radius_expanded = effective_radius > initial_radius and len(enriched) > 0
+    return enriched, effective_radius, radius_expanded
+
+
+def search_nearby_repair_centres(
+    lat: float,
+    lon: float,
+    vehicle_make: Optional[str] = None,
+    radius_km: float = 25.0,
+    filter_authorised_only: bool = False,
+    sort_by: str = "distance",  # distance, rating
+    auto_expand: bool = True,
+) -> List[Dict[str, Any]]:
+    """
+    Finds real repair centres within radius (with progressive radius expansion when needed),
+    calculating distance, travel time, and map links.
+    """
+    enriched, _, _ = search_nearby_repair_centres_with_meta(
+        lat=lat,
+        lon=lon,
+        vehicle_make=vehicle_make,
+        radius_km=radius_km,
+        filter_authorised_only=filter_authorised_only,
+        sort_by=sort_by,
+        auto_expand=auto_expand,
+    )
     return enriched

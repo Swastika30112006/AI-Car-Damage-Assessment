@@ -157,10 +157,10 @@ class TestSecureInsuranceReportVerification(unittest.TestCase):
 
         conn = self.service.check_connection()
         if not conn.get("connected"):
-            # When node is offline, service gracefully returns Service Unavailable
+            # When node is offline and claim is non-existent, returns Report Not Found
             unreg_req = BlockchainVerifyRequest(claimId="CLM-NONEXISTENT-000")
             res_unreg = verify_claim_report(unreg_req, req_obj)
-            self.assertEqual(res_unreg.get("statusLabel"), "Service Unavailable")
+            self.assertEqual(res_unreg.get("statusLabel"), "Report Not Found")
         else:
             # Test A: Unregistered report -> "Report Not Found"
             unreg_req = BlockchainVerifyRequest(claimId="CLM-NONEXISTENT-000")

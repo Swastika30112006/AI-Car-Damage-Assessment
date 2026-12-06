@@ -79,7 +79,7 @@ class RLRepairRecommendationTests(unittest.TestCase):
         for a in alts:
             print(f"     * Alternative: {a['name']} (Q-Value: {a['qValue']}, Cost: INR {a['estimatedCost']:,})")
 
-        self.assertEqual(rec["actionName"], "Panel Repair (Denting & Metal Shaping)")
+        self.assertEqual(rec["actionName"], "Panel Repair")
         self.assertTrue(len(alts) >= 1, "Should present eligible alternative repair strategies")
 
     def test_03_severe_damage_recommendation(self):
@@ -124,7 +124,7 @@ class RLRepairRecommendationTests(unittest.TestCase):
         rec = res["recommendation"]
         print(f"  -> Recommended Action: {rec['actionName']}")
         print(f"  -> Justification: {rec['justification'][:80]}...")
-        self.assertEqual(rec["actionName"], "Scratch Removal & Surface Repainting")
+        self.assertEqual(rec["actionName"], "Scratch Removal")
 
     def test_05_unsupported_incomplete_state(self):
         """TEST 5: Provide an unsupported or incomplete damage state -> Expected: Fallback message."""

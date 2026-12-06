@@ -2,6 +2,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import { downloadAssessmentReport } from './report.js';
 
 const MAX_FILE_SIZE = 12 * 1024 * 1024;
+const API_BASE_URL = (import.meta.env.VITE_API_URL || '').replace(/\/+$/, '');
+const apiUrl = (path) => `${API_BASE_URL}${path}`;
 
 const formatINR = (amount) =>
   new Intl.NumberFormat('en-IN', {
@@ -17,8 +19,9 @@ const formatRange = (range) =>
 
 function App() {
   // Navigation
-  const [activeTab, setActiveTab] = useState('assessment'); // 'assessment', 'cost', 'insurance', 'workshops', 'history', 'verification'
+  const [activeTab, setActiveTab] = useState('assessment'); // 'assessment', 'insurance', 'workshops', 'history', 'verification', 'feedback'
   const [menuOpen, setMenuOpen] = useState(false);
+  const [showUploadPanel, setShowUploadPanel] = useState(false);
   const [verifyReportIdInput, setVerifyReportIdInput] = useState('');
 
   // Vehicle Selection State
@@ -51,15 +54,23 @@ function App() {
   const [error, setError] = useState('');
   const [reportLoading, setReportLoading] = useState(false);
   const [showOriginal, setShowOriginal] = useState(false);
+  const [expandedDamageRows, setExpandedDamageRows] = useState({});
 
   // Repair Centres State
   const [searchCity, setSearchCity] = useState('Pune');
+  const [activeLocationQuery, setActiveLocationQuery] = useState('Pune');
+  const [locationMode, setLocationMode] = useState('manual'); // 'manual' | 'detected'
   const [searchRadius, setSearchRadius] = useState(25);
   const [authOnly, setAuthOnly] = useState(false);
   const [repairCentres, setRepairCentres] = useState([]);
   const [workshopsLoading, setWorkshopsLoading] = useState(false);
+  const [locationDetecting, setLocationDetecting] = useState(false);
   const [userCoords, setUserCoords] = useState(null);
+  const [resolvedLocation, setResolvedLocation] = useState(null);
   const [locationNotice, setLocationNotice] = useState('');
+  const [locationError, setLocationError] = useState('');
+  const manualLocationInputRef = useRef(null);
+  const garageRequestSeqRef = useRef(0);
 
   // History State
   const [historyList, setHistoryList] = useState([]);
@@ -84,17 +95,25 @@ function App() {
   });
   const [rlSandboxResult, setRlSandboxResult] = useState(null);
   const [rlSandboxLoading, setRlSandboxLoading] = useState(false);
+  const [selectedRepairGuideIndex, setSelectedRepairGuideIndex] = useState(0);
+
+  // Multi-Angle Inspection State
+  const [inspectionMode, setInspectionMode] = useState('single'); // 'single' | 'multi'
+  const [multiFiles, setMultiFiles] = useState({ front: null, rear: null, left: null, right: null });
+  const [multiPreviews, setMultiPreviews] = useState({ front: '', rear: '', left: '', right: '' });
+  const [activeMultiViewIndex, setActiveMultiViewIndex] = useState(0);
 
   // DAA Graph Routing & Smart Garage Finder State
   const [daaRankingMeta, setDaaRankingMeta] = useState(null);
   const [daaGraphData, setDaaGraphData] = useState(null);
   const [selectedGarageForRoute, setSelectedGarageForRoute] = useState(null);
+  const [selectedGarageDetails, setSelectedGarageDetails] = useState(null);
   const [routeAlgorithm, setRouteAlgorithm] = useState('dijkstra'); // 'dijkstra' optimal shortest path
   const [routeResult, setRouteResult] = useState(null);
   const [routeLoading, setRouteLoading] = useState(false);
   const [compareResult, setCompareResult] = useState(null);
   const [compareLoading, setCompareLoading] = useState(false);
-  const [daaSortMetric, setDaaSortMetric] = useState('daa_rank'); // 'daa_rank' | 'distance' | 'rating'
+  const [daaSortMetric, setDaaSortMetric] = useState('distance'); // 'distance' | 'daa_rank' | 'rating'
 
   // Social Media Analytics (SMA) State
   const [smaDashboardData, setSmaDashboardData] = useState(null);
@@ -109,12 +128,299 @@ function App() {
   const [feedbackSubmitSuccess, setFeedbackSubmitSuccess] = useState('');
   const [yoloPerformanceData, setYoloPerformanceData] = useState(null);
 
+  // -------------------------------------------------------------
+  // FEATURE 1 & 2: Detailed Itemised Breakdown & Insurance Claim
+  // -------------------------------------------------------------
+  const [itemizedItems, setItemizedItems] = useState([]);
+  const [costSummary, setCostSummary] = useState({
+    totalParts: 0,
+    totalLabor: 0,
+    totalPaint: 0,
+    totalAdditional: 0,
+    subtotal: 0,
+    gstRate: 18,
+    gstAmount: 0,
+    grandTotal: 0,
+  });
+
+  const [claimDetails, setClaimDetails] = useState({
+    ownerName: 'Rohan Sharma',
+    registrationNumber: 'MH 12 AB 1234',
+    vehicleMakeModel: 'Tata Motors Nexon (Compact SUV)',
+    insuranceCompany: 'ICICI Lombard General Insurance',
+    policyNumber: 'POL-2026-7849102',
+    policyType: 'Zero Depreciation',
+    incidentDate: new Date().toISOString().slice(0, 10),
+    incidentDescription: 'Frontal and side scrape with parking barrier at low speed while turning.',
+    claimReference: 'CLM-REF-8921',
+  });
+
+  const [claimChecklist, setClaimChecklist] = useState([
+    {
+      id: 'assessment_report',
+      title: 'Vehicle Damage Assessment & Insurance Claim Report',
+      source: 'Application Generated',
+      required: true,
+      collected: true,
+      description: 'Official AI damage assessment, itemised repair estimate and blockchain verification.',
+    },
+    {
+      id: 'damage_photos',
+      title: 'Damage Photographs with AI Segmentation Masks',
+      source: 'Application Generated',
+      required: true,
+      collected: true,
+      description: 'High-resolution photographs with AI instance segmentation damage outlines.',
+    },
+    {
+      id: 'insurance_policy',
+      title: 'Certificate of Insurance / Policy Schedule',
+      source: 'User Provided',
+      required: true,
+      collected: true,
+      description: 'Valid motor insurance policy schedule showing policy period and IDV.',
+    },
+    {
+      id: 'rc_copy',
+      title: 'Vehicle Registration Certificate (RC Copy)',
+      source: 'User Provided',
+      required: true,
+      collected: true,
+      description: 'Official registration certificate issued by Regional Transport Office (RTO).',
+    },
+    {
+      id: 'driver_license',
+      title: 'Driving Licence of the Driver at Incident Time',
+      source: 'User Provided',
+      required: true,
+      collected: false,
+      description: 'Valid driving licence of the person driving the vehicle at the time of the incident.',
+    },
+    {
+      id: 'repair_estimate',
+      title: 'Itemised Workshop Repair Estimate / Quotation',
+      source: 'Application Supported',
+      required: true,
+      collected: true,
+      description: 'Detailed component repair and spare parts quotation from approved garage.',
+    },
+    {
+      id: 'police_fir',
+      title: 'Police FIR / Diary Entry (if major accident)',
+      source: 'User Provided',
+      required: false,
+      collected: false,
+      description: 'Required only for major road accidents, third-party bodily injury, or malicious damage.',
+    },
+  ]);
+
+  const buildItemizedFromData = (data) => {
+    if (Array.isArray(data?.itemizedBreakdown) && data.itemizedBreakdown.length > 0) {
+      return data.itemizedBreakdown.map((it, idx) => ({
+        ...it,
+        id: it.componentId ? `${it.componentId}_${idx}` : `item_${idx + 1}`,
+        isExpanded: idx === 0,
+      }));
+    }
+    const dets = Array.isArray(data?.detections) ? data.detections : [];
+    return dets.map((d, idx) => {
+      const isSev = (d.severity || '').toLowerCase() === 'severe';
+      const parts = d.expectedPartsCost || (isSev ? 6800 : 350);
+      const labor = d.expectedLaborCost || 1750;
+      const paint = d.expectedPaintCost || 2400;
+      const other = d.expectedOtherCost || Math.max(250, Math.round((parts * 0.05) + (labor * 0.05)));
+      const sub = parts + labor + paint + other;
+      const gst = Math.round(sub * 0.18);
+      const tot = sub + gst;
+      return {
+        id: `item_${idx + 1}`,
+        componentId: d.componentId || 'general_panel',
+        componentName: d.component || 'Vehicle Panel',
+        damageType: d.class || 'dent',
+        severity: d.severity || 'Moderate',
+        decision: isSev ? 'Replace' : 'Repair',
+        decisionReason: isSev
+          ? `Severe ${d.class || 'damage'} exceeding cold-repair limits; OEM replacement required.`
+          : `Localized ${d.class || 'damage'} repairable via standard panel beating and paint refinishing.`,
+        spareParts: {
+          partName: isSev ? `${d.component || 'Panel'} Assembly (OEM)` : `${d.component || 'Panel'} Fasteners & Consumables`,
+          quantity: 1,
+          unitPrice: parts,
+          total: parts,
+        },
+        labor: {
+          description: isSev ? 'Part removal, alignment and fitment' : 'Denting, metal shaping and mechanical labour',
+          hours: Math.round((labor / 700) * 10) / 10 || 2.5,
+          rate: 700,
+          total: labor,
+        },
+        painting: {
+          description: 'Surface prep, primer surfacer, basecoat and clearcoat bake',
+          total: paint,
+        },
+        additionalCharges: {
+          description: 'Workshop supplies, fasteners, masking films and sundries',
+          total: other,
+        },
+        subtotal: sub,
+        gstRate: 18,
+        gstAmount: gst,
+        total: tot,
+        isExpanded: idx === 0,
+      };
+    });
+  };
+
+  const calculateCostSummary = (items) => {
+    let partsSum = 0;
+    let laborSum = 0;
+    let paintSum = 0;
+    let addSum = 0;
+    let subSum = 0;
+    let gstSum = 0;
+    let totalSum = 0;
+
+    items.forEach((item) => {
+      const p = item.spareParts?.total || 0;
+      const l = item.labor?.total || 0;
+      const pt = item.painting?.total || 0;
+      const a = item.additionalCharges?.total || 0;
+      const sub = p + l + pt + a;
+      const gst = item.gstAmount || Math.round(sub * 0.18);
+      const tot = item.total || (sub + gst);
+
+      partsSum += p;
+      laborSum += l;
+      paintSum += pt;
+      addSum += a;
+      subSum += sub;
+      gstSum += gst;
+      totalSum += tot;
+    });
+
+    return {
+      totalParts: partsSum,
+      totalLabor: laborSum,
+      totalPaint: paintSum,
+      totalAdditional: addSum,
+      subtotal: subSum,
+      gstRate: 18,
+      gstAmount: gstSum,
+      grandTotal: totalSum,
+    };
+  };
+
+  const handleItemChange = (itemIdx, field, val) => {
+    setItemizedItems((prev) => {
+      const updated = prev.map((item, idx) => {
+        if (idx !== itemIdx) return item;
+        const copy = JSON.parse(JSON.stringify(item));
+        const numVal = Math.max(0, Number(val) || 0);
+
+        if (field === 'quantity') {
+          copy.spareParts.quantity = numVal;
+          copy.spareParts.total = copy.spareParts.quantity * copy.spareParts.unitPrice;
+        } else if (field === 'unitPrice') {
+          copy.spareParts.unitPrice = numVal;
+          copy.spareParts.total = copy.spareParts.quantity * copy.spareParts.unitPrice;
+        } else if (field === 'laborTotal') {
+          copy.labor.total = numVal;
+        } else if (field === 'paintTotal') {
+          copy.painting.total = numVal;
+        } else if (field === 'additionalTotal') {
+          copy.additionalCharges.total = numVal;
+        }
+
+        const sub = (copy.spareParts?.total || 0) + (copy.labor?.total || 0) + (copy.painting?.total || 0) + (copy.additionalCharges?.total || 0);
+        const gst = Math.round(sub * 0.18);
+        copy.subtotal = sub;
+        copy.gstAmount = gst;
+        copy.total = sub + gst;
+        return copy;
+      });
+
+      const newSummary = calculateCostSummary(updated);
+      setCostSummary(newSummary);
+
+      setPrediction((prevPred) => {
+        if (!prevPred) return prevPred;
+        const newRange = [Math.round(newSummary.grandTotal * 0.9), Math.round(newSummary.grandTotal * 1.1)];
+        const isZero = claimDetails.policyType === 'Zero Depreciation' || prevPred.insuranceClaim?.isZeroDepPolicy;
+        const dep = isZero ? 0 : Math.round(newSummary.totalParts * 0.3);
+        const ded = deductible || 1000;
+        const estClaimMin = Math.max(0, newRange[0] - dep - ded);
+        const estClaimMax = Math.max(0, newRange[1] - dep - ded);
+
+        return {
+          ...prevPred,
+          overallRepairCost: {
+            ...prevPred.overallRepairCost,
+            parts: newSummary.totalParts,
+            labor: newSummary.totalLabor,
+            paint: newSummary.totalPaint,
+            other: newSummary.totalAdditional,
+            subtotal: newSummary.subtotal,
+            gstAmount: newSummary.gstAmount,
+            total: newSummary.grandTotal,
+            range: newRange,
+          },
+          insuranceClaim: {
+            ...prevPred.insuranceClaim,
+            estimatedClaimRange: [estClaimMin, estClaimMax],
+            netPayable: Math.max(0, newSummary.grandTotal - dep - ded),
+          },
+        };
+      });
+
+      return updated;
+    });
+  };
+
+  const handleResetItemizedToDefaults = () => {
+    if (!prediction) return;
+    const initialItems = buildItemizedFromData(prediction);
+    setItemizedItems(initialItems);
+    const summary = calculateCostSummary(initialItems);
+    setCostSummary(summary);
+  };
+
+  const toggleItemExpansion = (idx) => {
+    setItemizedItems((prev) =>
+      prev.map((it, i) => (i === idx ? { ...it, isExpanded: !it.isExpanded } : it))
+    );
+  };
+
+  const toggleChecklistItem = (docId) => {
+    setClaimChecklist((prev) =>
+      prev.map((d) => (d.id === docId ? { ...d, collected: !d.collected } : d))
+    );
+  };
+
+  const handleDownloadPhotographs = () => {
+    if (prediction?.annotatedImage) {
+      const a = document.createElement('a');
+      a.href = prediction.annotatedImage;
+      a.download = `damage-annotated-${prediction.claimId || 'photo'}.png`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+    }
+    if (imageUrl) {
+      const a2 = document.createElement('a');
+      a2.href = imageUrl;
+      a2.download = `original-photo-${fileName || 'vehicle'}.jpg`;
+      document.body.appendChild(a2);
+      a2.click();
+      document.body.removeChild(a2);
+    }
+  };
+
   const inputRef = useRef(null);
   const requestId = useRef(0);
 
   // Load supported vehicles and blockchain status on initial mount
   useEffect(() => {
-    fetch('/api/vehicles')
+    fetch(apiUrl('/api/vehicles'))
       .then((res) => res.json())
       .then((data) => {
         if (Array.isArray(data)) {
@@ -134,9 +440,21 @@ function App() {
     loadRlStatus();
   }, []);
 
+  // Synchronize Claim vehicle description when vehicle selection changes
+  useEffect(() => {
+    if (selectedMake && selectedModelKey) {
+      const vehObj = vehiclesList.find((v) => v.key === selectedModelKey);
+      const modelName = vehObj ? vehObj.model : selectedModelKey;
+      setClaimDetails((prev) => ({
+        ...prev,
+        vehicleMakeModel: `${selectedMake} ${modelName} (${selectedVariant || 'Standard'} ${selectedYear || '2024'})`.trim(),
+      }));
+    }
+  }, [selectedMake, selectedModelKey, selectedVariant, selectedYear, vehiclesList]);
+
   const loadRlStatus = async () => {
     try {
-      const res = await fetch('/api/rl/status');
+      const res = await fetch(apiUrl('/api/rl/status'));
       if (res.ok) {
         const data = await res.json();
         setRlStatus(data);
@@ -149,7 +467,7 @@ function App() {
   const handleQueryRlSandbox = async () => {
     setRlSandboxLoading(true);
     try {
-      const res = await fetch('/api/rl/recommend', {
+      const res = await fetch(apiUrl('/api/rl/recommend'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -173,7 +491,7 @@ function App() {
 
   const loadBlockchainStatus = async () => {
     try {
-      const res = await fetch('/api/blockchain/status');
+      const res = await fetch(apiUrl('/api/blockchain/status'));
       if (res.ok) {
         const data = await res.json();
         setBlockchainStatus(data);
@@ -188,13 +506,13 @@ function App() {
     if (!targetClaimId) return;
     setBlockchainLoading(true);
     try {
-      const res = await fetch('/api/blockchain/verify', {
+      const res = await fetch(apiUrl('/api/blockchain/verify'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           claimId: targetClaimId,
           reportId: targetClaimId,
-          assessmentId: prediction?.assessmentId,
+          assessmentId: targetClaimId === prediction?.claimId ? prediction?.assessmentId : undefined,
           tamperField,
           tamperValue,
         }),
@@ -224,7 +542,7 @@ function App() {
     if (!aid && !cid) return;
     setBlockchainLoading(true);
     try {
-      const res = await fetch('/api/blockchain/register', {
+      const res = await fetch(apiUrl('/api/blockchain/register'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -265,7 +583,7 @@ function App() {
     setSearchClaimLoading(true);
     setSearchedClaimData(null);
     try {
-      const res = await fetch(`/api/blockchain/claim/${encodeURIComponent(idToSearch.trim())}`);
+      const res = await fetch(apiUrl(`/api/blockchain/claim/${encodeURIComponent(idToSearch.trim())}`));
       if (res.ok) {
         const data = await res.json();
         setSearchedClaimData(data);
@@ -280,7 +598,7 @@ function App() {
   // Load vehicle details when selected model changes
   useEffect(() => {
     if (!selectedModelKey) return;
-    fetch(`/api/vehicles/${selectedModelKey}`)
+    fetch(apiUrl(`/api/vehicles/${selectedModelKey}`))
       .then((res) => res.json())
       .then((data) => {
         setVehicleDetails(data);
@@ -299,7 +617,7 @@ function App() {
   }, [imageUrl]);
 
   const loadRecentHistory = () => {
-    fetch('/api/assessments')
+    fetch(apiUrl('/api/assessments'))
       .then((res) => res.json())
       .then((data) => {
         if (Array.isArray(data)) setHistoryList(data);
@@ -307,45 +625,101 @@ function App() {
       .catch(() => {});
   };
 
-  const handleFetchRepairCentres = async (coords = null, cityQuery = searchCity, sortMetric = daaSortMetric) => {
+  const handleFetchRepairCentres = async (coords = null, cityQuery = activeLocationQuery, sortMetric = daaSortMetric) => {
+    const reqSeq = ++garageRequestSeqRef.current;
     setWorkshopsLoading(true);
+    setLocationError('');
     try {
       const dtParam = prediction?.detections?.map((d) => d.class).join(',') || '';
       const sevParam = prediction?.overallSeverity || prediction?.annPrediction?.predictedSeverity || '';
       const rlParam = prediction?.rlRecommendation?.primaryStrategy || '';
-      let url = `/api/repair-centres?vehicle_make=${encodeURIComponent(selectedMake)}&radius_km=${searchRadius}&authorised_only=${authOnly}&sort_by=${sortMetric}`;
+      let url = apiUrl(`/api/repair-centres?vehicle_make=${encodeURIComponent(selectedMake)}&radius_km=${searchRadius}&authorised_only=${authOnly}&sort_by=${sortMetric}`);
       if (dtParam) url += `&damage_types=${encodeURIComponent(dtParam)}`;
       if (sevParam) url += `&severity=${encodeURIComponent(sevParam)}`;
       if (rlParam) url += `&rl_action=${encodeURIComponent(rlParam)}`;
-      if (coords) {
+      if (coords && coords.lat != null && coords.lon != null) {
         url += `&lat=${coords.lat}&lon=${coords.lon}`;
-      } else if (cityQuery) {
-        url += `&city=${encodeURIComponent(cityQuery)}`;
+      } else if (cityQuery && cityQuery.trim()) {
+        url += `&city=${encodeURIComponent(cityQuery.trim())}`;
       }
       const res = await fetch(url);
-      const data = await res.json();
-      if (Array.isArray(data.repairCentres)) {
-        setRepairCentres(data.repairCentres);
-        if (data.daaRankingMeta) setDaaRankingMeta(data.daaRankingMeta);
-        if (data.repairCentres.length > 0) {
-          setSelectedGarageForRoute((prev) => prev || data.repairCentres[0]);
+      const data = await res.json().catch(() => ({}));
+      if (reqSeq !== garageRequestSeqRef.current) return;
+
+      if (!res.ok) {
+        setRepairCentres([]);
+        setSelectedGarageDetails(null);
+        setSelectedGarageForRoute(null);
+        setRouteResult(null);
+        setResolvedLocation(null);
+        setLocationNotice('');
+        setLocationError(data?.detail || `Could not find location "${cityQuery || ''}". Please enter a valid city, area, locality, or PIN code in India.`);
+        return;
+      }
+
+      if (data.searchedLocation) {
+        setResolvedLocation(data.searchedLocation);
+        if (coords && coords.lat != null && coords.lon != null) {
+          setLocationNotice(`Detected location: ${data.searchedLocation.name}`);
         }
       }
+
+      if (Array.isArray(data.repairCentres)) {
+        setRepairCentres(data.repairCentres);
+        setSelectedGarageDetails(null);
+        setRouteResult(null);
+        if (data.daaRankingMeta) setDaaRankingMeta(data.daaRankingMeta);
+        setSelectedGarageForRoute(data.repairCentres.length > 0 ? data.repairCentres[0] : null);
+      }
     } catch {
-      // Fallback
+      if (reqSeq !== garageRequestSeqRef.current) return;
+      setRepairCentres([]);
+      setSelectedGarageDetails(null);
+      setLocationError('Unable to reach the garage search service. Please check your connection and try again.');
     } finally {
-      setWorkshopsLoading(false);
+      if (reqSeq === garageRequestSeqRef.current) {
+        setWorkshopsLoading(false);
+      }
     }
   };
 
-  const handleCalculateRoute = async (garage = selectedGarageForRoute, algo = routeAlgorithm) => {
+  const handleManualLocationSearch = (overrideQuery = null) => {
+    const raw = typeof overrideQuery === 'string' ? overrideQuery : searchCity;
+    const trimmed = (raw || '').trim();
+    if (!trimmed) {
+      setLocationError('Please enter any city, area, locality, or 6-digit PIN code in India.');
+      manualLocationInputRef.current?.focus();
+      return;
+    }
+    setSearchCity(trimmed);
+    setActiveLocationQuery(trimmed);
+    setLocationMode('manual');
+    setUserCoords(null);
+    setLocationNotice('');
+    setLocationError('');
+    handleFetchRepairCentres(null, trimmed, daaSortMetric);
+  };
+
+  const openGoogleMapsDirections = (centre) => {
+    if (!centre) return;
+    const dest = (centre.lat && centre.lon)
+      ? `${centre.lat},${centre.lon}`
+      : encodeURIComponent(`${centre.name}, ${centre.address || ''}`);
+    let url = `https://www.google.com/maps/dir/?api=1&destination=${dest}`;
+    if (locationMode === 'detected' && userCoords?.lat && userCoords?.lon) {
+      url += `&origin=${userCoords.lat},${userCoords.lon}`;
+    }
+    window.open(url, '_blank', 'noopener,noreferrer');
+  };
+
+  const handleCalculateRoute = async (garage = selectedGarageForRoute, algo = 'dijkstra') => {
     const targetGarage = garage || repairCentres[0];
     if (!targetGarage) return;
     setRouteLoading(true);
     try {
-      const userLat = userCoords?.lat || 18.5204;
-      const userLon = userCoords?.lon || 73.8567;
-      const res = await fetch('/api/daa/route', {
+      const userLat = userCoords?.lat || resolvedLocation?.lat || 18.5204;
+      const userLon = userCoords?.lon || resolvedLocation?.lon || 73.8567;
+      const res = await fetch(apiUrl('/api/daa/route'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -355,7 +729,7 @@ function App() {
           garage_lat: targetGarage.lat,
           garage_lon: targetGarage.lon,
           garage_name: targetGarage.name,
-          city: (searchCity || 'pune').toLowerCase(),
+          city: (activeLocationQuery || 'pune').toLowerCase(),
           algorithm: algo,
         }),
       });
@@ -374,9 +748,9 @@ function App() {
     if (!targetGarage) return;
     setCompareLoading(true);
     try {
-      const userLat = userCoords?.lat || 18.5204;
-      const userLon = userCoords?.lon || 73.8567;
-      const res = await fetch('/api/daa/compare', {
+      const userLat = userCoords?.lat || resolvedLocation?.lat || 18.5204;
+      const userLon = userCoords?.lon || resolvedLocation?.lon || 73.8567;
+      const res = await fetch(apiUrl('/api/daa/compare'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -386,7 +760,7 @@ function App() {
           garage_lat: targetGarage.lat,
           garage_lon: targetGarage.lon,
           garage_name: targetGarage.name,
-          city: (searchCity || 'pune').toLowerCase(),
+          city: (activeLocationQuery || 'pune').toLowerCase(),
           trials: 3,
         }),
       });
@@ -402,50 +776,68 @@ function App() {
 
   const handleUseLocation = () => {
     setLocationNotice('');
+    setLocationError('');
     if (!navigator.geolocation) {
-      setLocationNotice('Geolocation is not supported by your browser. Using city center.');
+      setLocationError('Geolocation is not supported by your browser. Please enter a city, area, or PIN code manually.');
+      manualLocationInputRef.current?.focus();
       return;
     }
+    setLocationDetecting(true);
     setWorkshopsLoading(true);
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         const coords = { lat: pos.coords.latitude, lon: pos.coords.longitude };
+        setLocationMode('detected');
         setUserCoords(coords);
-        setLocationNotice('Location detected successfully.');
-        handleFetchRepairCentres(coords, null);
+        setLocationDetecting(false);
+        setLocationNotice('Location captured. Converting coordinates to address and finding nearby garages...');
+        handleFetchRepairCentres(coords, null, daaSortMetric);
       },
       (err) => {
+        setLocationDetecting(false);
         setWorkshopsLoading(false);
-        const reason = err.code === 1 ? 'Permission denied.' : 'Location request timed out.';
-        setLocationNotice(`Location unavailable (${reason}). Showing garages for ${searchCity || 'Pune'}.`);
+        let reason = 'Unable to detect your current location.';
+        if (err.code === 1) {
+          reason = 'Location permission was denied. Please allow location access or enter a city, area, locality, or PIN code manually.';
+        } else if (err.code === 2) {
+          reason = 'Your current location is unavailable. Please enter a city, area, locality, or PIN code manually.';
+        } else if (err.code === 3) {
+          reason = 'Location request timed out. Please try again or enter a location manually.';
+        }
+        setLocationError(reason);
+        manualLocationInputRef.current?.focus();
       },
-      { timeout: 8000 }
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 }
     );
   };
 
-  // Load Road Network Graph when search city changes
+  // Load Road Network Graph when active search city changes
   useEffect(() => {
-    fetch(`/api/daa/graph?city=${encodeURIComponent((searchCity || 'pune').toLowerCase())}`)
+    fetch(apiUrl(`/api/daa/graph?city=${encodeURIComponent((activeLocationQuery || 'pune').toLowerCase())}`))
       .then((res) => res.json())
       .then((data) => setDaaGraphData(data))
       .catch(() => {});
-  }, [searchCity]);
+  }, [activeLocationQuery]);
 
   // Trigger repair centres lookup on initial load, setting change, or assessment update
   useEffect(() => {
-    handleFetchRepairCentres(userCoords, searchCity, daaSortMetric);
+    if (locationMode === 'detected' && userCoords) {
+      handleFetchRepairCentres(userCoords, null, daaSortMetric);
+    } else {
+      handleFetchRepairCentres(null, activeLocationQuery, daaSortMetric);
+    }
   }, [selectedMake, searchRadius, authOnly, daaSortMetric, prediction?.assessmentId]);
 
   // Social Media Analytics (SMA) Handlers
   const loadSmaAnalytics = async () => {
     setSmaLoading(true);
     try {
-      const res = await fetch('/api/sma/analytics');
+      const res = await fetch(apiUrl('/api/sma/analytics'));
       const data = await res.json();
       setSmaDashboardData(data);
 
       try {
-        const yoloRes = await fetch('/api/yolo/performance');
+        const yoloRes = await fetch(apiUrl('/api/yolo/performance'));
         if (yoloRes.ok) {
           const yoloData = await yoloRes.json();
           setYoloPerformanceData(yoloData);
@@ -463,7 +855,7 @@ function App() {
   const loadFeedbackReviews = async () => {
     setFeedbackLoading(true);
     try {
-      const res = await fetch('/api/reviews');
+      const res = await fetch(apiUrl('/api/reviews'));
       if (res.ok) {
         const data = await res.json();
         setFeedbackReviewsList(data.reviews || []);
@@ -480,7 +872,7 @@ function App() {
     if (!textToAnalyze) return;
     setSmaManualLoading(true);
     try {
-      const res = await fetch('/api/sma/analyze-text', {
+      const res = await fetch(apiUrl('/api/sma/analyze-text'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ text: textToAnalyze }),
@@ -498,7 +890,7 @@ function App() {
     if (!smaManualText.trim()) return;
     try {
       const garageObj = repairCentres.find((g) => g.id === smaSelectedGarage) || repairCentres[0] || { id: 'generic_local', name: 'Multi-Brand Bodyshop' };
-      const res = await fetch('/api/sma/add-review', {
+      const res = await fetch(apiUrl('/api/sma/add-review'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -515,7 +907,11 @@ function App() {
         setSmaManualResult(null);
         loadFeedbackReviews();
         loadSmaAnalytics();
-        handleFetchRepairCentres(userCoords, searchCity, daaSortMetric);
+        handleFetchRepairCentres(
+          locationMode === 'detected' ? userCoords : null,
+          locationMode === 'detected' ? null : activeLocationQuery,
+          daaSortMetric
+        );
       }
     } catch (e) {
       console.error('Failed to submit review:', e);
@@ -529,14 +925,18 @@ function App() {
     formData.append('file', file);
     formData.append('default_garage_id', smaSelectedGarage || 'custom_upload');
     try {
-      const res = await fetch('/api/sma/upload-csv', {
+      const res = await fetch(apiUrl('/api/sma/upload-csv'), {
         method: 'POST',
         body: formData,
       });
       const data = await res.json();
       alert(`CSV Ingested: ${data.recordsIngested} customer reviews processed by NLP model!`);
       loadSmaAnalytics();
-      handleFetchRepairCentres(userCoords, searchCity, daaSortMetric);
+      handleFetchRepairCentres(
+        locationMode === 'detected' ? userCoords : null,
+        locationMode === 'detected' ? null : activeLocationQuery,
+        daaSortMetric
+      );
     } catch (err) {
       alert('Failed to upload review CSV.');
     }
@@ -576,22 +976,27 @@ function App() {
     if (claimedAmount) formData.append('claimed_amount', String(claimedAmount));
 
     try {
-      const response = await fetch('/api/predict', {
+      const response = await fetch(apiUrl('/api/predict'), {
         method: 'POST',
         body: formData,
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) {
         if (response.status === 502 || response.status === 504 || response.status === 503) {
-          throw new Error('Backend server is offline or unreachable (http://127.0.0.1:8000). Please start the backend server.');
+          throw new Error(`Backend server is offline or unreachable (${API_BASE_URL || 'http://127.0.0.1:8000'}). Please start the backend server.`);
         }
         throw new Error(data.detail || 'The photo could not be analyzed. Please check that the backend server is running.');
       }
       if (thisRequest === requestId.current) {
         setPrediction(data);
+        setShowUploadPanel(false);
         if (data.claimId) {
           setVerifyReportIdInput(data.claimId);
         }
+        const items = buildItemizedFromData(data);
+        setItemizedItems(items);
+        const summary = calculateCostSummary(items);
+        setCostSummary(summary);
         loadRecentHistory();
 
         // If user has not confirmed or chosen unknown, prompt them
@@ -603,7 +1008,7 @@ function App() {
       if (thisRequest === requestId.current) {
         const msg = requestError?.message || '';
         if (msg.includes('Failed to fetch') || msg.includes('NetworkError')) {
-          setError('Cannot connect to the assessment backend (http://127.0.0.1:8000). Please make sure the Python backend is running.');
+          setError(`Cannot connect to the assessment backend (${API_BASE_URL || 'http://127.0.0.1:8000'}). Please make sure the Python backend is running.`);
         } else {
           setError(msg || 'Could not connect to the assessment backend.');
         }
@@ -643,6 +1048,66 @@ function App() {
 
     void executeAnalysis(file);
   }
+
+  const handleMultiFileChange = (viewKey, file) => {
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setError('Please choose a valid photo (JPG, PNG, or WEBP).');
+      return;
+    }
+    const previewUrl = URL.createObjectURL(file);
+    setMultiFiles((prev) => ({ ...prev, [viewKey]: file }));
+    setMultiPreviews((prev) => ({ ...prev, [viewKey]: previewUrl }));
+  };
+
+  const executeMultiAnalysis = async () => {
+    const activeEntries = Object.entries(multiFiles).filter(([, f]) => f !== null);
+    if (activeEntries.length === 0) {
+      setError('Please upload at least one vehicle angle photo.');
+      return;
+    }
+    setError('');
+    setLoading(true);
+    setPrediction(null);
+
+    const formData = new FormData();
+    const viewsList = [];
+    activeEntries.forEach(([key, f]) => {
+      formData.append('files', f);
+      viewsList.push(key === 'front' ? 'Front' : key === 'rear' ? 'Rear' : key === 'left' ? 'Left Side' : 'Right Side');
+    });
+    formData.append('views', JSON.stringify(viewsList));
+    formData.append('vehicle_model', selectedModelKey);
+    formData.append('vehicle_confirmed', String(vehicleConfirmationStatus === 'confirmed'));
+    if (selectedYear) formData.append('vehicle_year', String(selectedYear));
+    if (selectedVariant) formData.append('vehicle_variant', selectedVariant);
+    formData.append('is_zero_dep', String(isZeroDep));
+    formData.append('deductible', String(deductible));
+    if (claimedAmount) formData.append('claimed_amount', String(claimedAmount));
+
+    try {
+      const res = await fetch(apiUrl('/api/predict-multi'), {
+        method: 'POST',
+        body: formData,
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.detail || 'Multi-angle assessment failed.');
+      }
+      setPrediction(data);
+      setShowUploadPanel(false);
+      if (data.claimId) setVerifyReportIdInput(data.claimId);
+      const items = buildItemizedFromData(data);
+      setItemizedItems(items);
+      const summary = calculateCostSummary(items);
+      setCostSummary(summary);
+      loadRecentHistory();
+    } catch (err) {
+      setError(err.message || 'Error processing multiple angle photos.');
+    } finally {
+      setLoading(false);
+    }
+  };
 
   // User Vehicle Confirmation Handlers
   const handleConfirmVehicle = () => {
@@ -715,6 +1180,10 @@ function App() {
         imageUrl,
         fileName,
         repairCentres,
+        claimDetails,
+        itemizedBreakdown: itemizedItems,
+        costSummary,
+        documentChecklist: claimChecklist,
       });
     } catch (reportError) {
       setError(reportError.message || 'Failed to generate PDF report.');
@@ -741,6 +1210,681 @@ function App() {
     return matchesMake && matchesSearch;
   });
 
+
+  const renderInsuranceClaimEstimation = () => {
+    const hasDets = prediction?.detections && prediction.detections.length > 0;
+
+    const totalRepairMin = prediction?.overallRepairCost?.range?.[0]
+      || prediction?.detections?.reduce((acc, d) => acc + (d.estimatedRepairCostRange?.[0] || 0), 0)
+      || 0;
+    const totalRepairMax = prediction?.overallRepairCost?.range?.[1]
+      || prediction?.detections?.reduce((acc, d) => acc + (d.estimatedRepairCostRange?.[1] || 0), 0)
+      || 0;
+
+    const totalClaimMin = prediction?.insuranceClaim?.estimatedClaimRange?.[0]
+      || prediction?.detections?.reduce((acc, d) => acc + (d.estimatedClaimAmountRange?.[0] || 0), 0)
+      || 0;
+    const totalClaimMax = prediction?.insuranceClaim?.estimatedClaimRange?.[1]
+      || prediction?.detections?.reduce((acc, d) => acc + (d.estimatedClaimAmountRange?.[1] || 0), 0)
+      || 0;
+
+    const customerPayableMin = Math.max(0, totalRepairMin - totalClaimMax);
+    const customerPayableMax = Math.max(0, totalRepairMax - totalClaimMin);
+
+    const totalRepairDisplay = totalRepairMin > 0 ? `₹${totalRepairMin.toLocaleString('en-IN')} – ₹${totalRepairMax.toLocaleString('en-IN')}` : 'Provisional';
+    const totalClaimDisplay = totalClaimMin > 0 ? `₹${totalClaimMin.toLocaleString('en-IN')} – ₹${totalClaimMax.toLocaleString('en-IN')}` : 'Provisional (Pending Assessment)';
+    const customerPayableDisplay = customerPayableMax > 0 ? `₹${customerPayableMin.toLocaleString('en-IN')} – ₹${customerPayableMax.toLocaleString('en-IN')}` : '₹0';
+
+    return (
+      <section className="card insurance-claim-section" id="insurance-claim" aria-label="Insurance Claim">
+        <div className="section-eyebrow">DASHBOARD • INSURANCE CLAIM</div>
+        <h3 className="section-heading-h3" style={{ fontSize: '20px', marginBottom: '6px' }}>
+          Insurance Claim Estimation
+        </h3>
+        <p className="section-subtext" style={{ marginBottom: '18px' }}>
+          Preliminary insurance claim payout calculated per damage component following standard IRDAI guidelines.
+        </p>
+
+        {hasDets ? (
+          <div style={{ marginTop: '12px' }}>
+            <div
+              className="damage-table-wrapper"
+              style={{
+                overflowX: 'auto',
+                background: '#ffffff',
+                border: '1px solid #e2e8f0',
+                borderTopLeftRadius: '8px',
+                borderTopRightRadius: '8px',
+              }}
+            >
+              <table
+                style={{
+                  width: '100%',
+                  borderCollapse: 'collapse',
+                  textAlign: 'left',
+                  fontSize: '13.5px',
+                  minWidth: '580px',
+                }}
+              >
+                <thead>
+                  <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
+                    <th style={{ padding: '12px 16px', fontWeight: 700, color: '#334155', width: '22%' }}>Damage Type</th>
+                    <th style={{ padding: '12px 16px', fontWeight: 700, color: '#334155', width: '20%' }}>Mask Area</th>
+                    <th style={{ padding: '12px 16px', fontWeight: 700, color: '#334155', width: '22%' }}>Insurance Claim</th>
+                    <th style={{ padding: '12px 16px', fontWeight: 700, color: '#334155', width: '36%' }}>Explainable AI</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {prediction.detections.map((det, index) => {
+                    const rawClass = det.class || 'Damage';
+                    const formattedClass = rawClass.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+                    const comp = det.component;
+                    const actualMaskPx = det.maskAreaPixels ?? det.damageAreaPixels;
+                    const maskPct = det.maskAreaPercent;
+                    const areaDisplay = actualMaskPx && actualMaskPx > 0
+                      ? `${Math.round(actualMaskPx).toLocaleString('en-IN')} px${maskPct != null ? ` (${Number(maskPct).toFixed(2)}%)` : ''}`
+                      : 'No mask';
+
+                    const claimRange = det.estimatedClaimAmountRange || [
+                      Math.max(0, Math.round((det.estimatedRepairCostRange?.[0] || 4000) * 0.70)),
+                      Math.max(0, Math.round((det.estimatedRepairCostRange?.[1] || 6000) * 0.75)),
+                    ];
+                    const claimDisplay = formatRange(claimRange);
+                    const claimExpl = det.claimExplanation
+                      || `Provisional claim coverage for ${comp || 'panel'} calculated after applying standard depreciation schedules.`;
+
+                    return (
+                      <tr
+                        key={`claim-${det.class}-${index}`}
+                        style={{
+                          borderBottom: '1px solid #f1f5f9',
+                          background: index % 2 === 0 ? '#ffffff' : '#fafbfc',
+                        }}
+                      >
+                        <td style={{ padding: '12px 16px', fontWeight: 600, color: '#0f172a' }}>
+                          <div>{formattedClass}</div>
+                          {comp && comp !== 'General Panel' && (
+                            <div style={{ fontSize: '11.5px', color: '#64748b', fontWeight: 400, marginTop: '2px' }}>
+                              {comp}
+                            </div>
+                          )}
+                        </td>
+                        <td style={{ padding: '12px 16px', color: '#334155' }}>
+                          {areaDisplay}
+                        </td>
+                        <td style={{ padding: '12px 16px', fontWeight: 700, color: '#047857' }}>
+                          {claimDisplay}
+                        </td>
+                        <td style={{ padding: '12px 16px', color: '#334155', lineHeight: 1.45 }}>
+                          {claimExpl}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Clear Total Summary Breakdown Below Table */}
+            <div
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                gap: '12px',
+                padding: '16px 20px',
+                background: '#f8fafc',
+                border: '1px solid #e2e8f0',
+                borderTop: 'none',
+                borderBottomLeftRadius: '8px',
+                borderBottomRightRadius: '8px',
+              }}
+            >
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  flexWrap: 'wrap',
+                  gap: '8px',
+                  borderBottom: '1px solid #e2e8f0',
+                  paddingBottom: '10px',
+                }}
+              >
+                <div>
+                  <span style={{ fontSize: '14px', fontWeight: 700, color: '#334155' }}>
+                    Total Estimated Insurance Claim
+                  </span>
+                  <span style={{ display: 'block', fontSize: '11.5px', color: '#64748b', marginTop: '2px' }}>
+                    Provisional claim estimate subject to surveyor verification and policy terms.
+                  </span>
+                </div>
+                <span style={{ fontSize: '20px', fontWeight: 800, color: '#047857' }}>
+                  {totalClaimDisplay}
+                </span>
+              </div>
+
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
+                  gap: '12px',
+                  fontSize: '13px',
+                }}
+              >
+                <div style={{ background: '#ffffff', padding: '10px 14px', borderRadius: '6px', border: '1px solid #e2e8f0' }}>
+                  <div style={{ color: '#64748b', fontSize: '11.5px', fontWeight: 600 }}>Estimated Repair Cost</div>
+                  <div style={{ color: '#0f172a', fontWeight: 700, marginTop: '2px' }}>{totalRepairDisplay}</div>
+                </div>
+                <div style={{ background: '#ffffff', padding: '10px 14px', borderRadius: '6px', border: '1px solid #e2e8f0' }}>
+                  <div style={{ color: '#64748b', fontSize: '11.5px', fontWeight: 600 }}>Estimated Eligible Claim Amount</div>
+                  <div style={{ color: '#047857', fontWeight: 700, marginTop: '2px' }}>{totalClaimDisplay}</div>
+                </div>
+                <div style={{ background: '#ffffff', padding: '10px 14px', borderRadius: '6px', border: '1px solid #e2e8f0' }}>
+                  <div style={{ color: '#64748b', fontSize: '11.5px', fontWeight: 600 }}>Estimated Payable by Customer</div>
+                  <div style={{ color: '#b45309', fontWeight: 700, marginTop: '2px' }}>{customerPayableDisplay}</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        ) : (
+          <div style={{ padding: '32px 20px', textAlign: 'center', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px' }}>
+            <p style={{ margin: '0 0 14px 0', color: '#64748b', fontSize: '14px' }}>
+              No vehicle assessment available. Please upload and assess a vehicle photograph first.
+            </p>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => setActiveTab('assessment')}
+              style={{ padding: '8px 18px', fontSize: '13px', fontWeight: 600 }}
+            >
+              Go to Damage Assessment
+            </button>
+          </div>
+        )}
+      </section>
+    );
+  };
+
+
+
+  const getGuideRecommendation = (dtype, comp, sev) => {
+    const d = (dtype || '').toLowerCase();
+    const s = (sev || '').toLowerCase();
+    const c = (comp || '').toLowerCase();
+    if (s === 'severe' || c.includes('structural') || c.includes('pillar')) {
+      return {
+        method: 'Component Replacement',
+        reason: 'Recommended component replacement due to extensive deformation exceeding repair limits. Structural frame components require professional laser inspection.',
+        actionType: 'Replacement',
+      };
+    }
+    if (d === 'dent') {
+      if (s === 'minor' && !c.includes('bumper')) {
+        return {
+          method: 'Paintless Dent Repair',
+          reason: 'Suitable for the detected minor sheet metal dent. Cold metal manipulation from behind the panel preserves original factory paint finish without repainting.',
+          actionType: 'Repair',
+        };
+      }
+      return {
+        method: 'Panel Repair',
+        reason: 'Recommended bodyshop panel reshaping and stud pulling. Restores original panel profile before spot refinishing without full part replacement.',
+        actionType: 'Repair',
+      };
+    }
+    if (d === 'scratch') {
+      if (s === 'minor') {
+        return {
+          method: 'Scratch Removal',
+          reason: 'Suitable for surface clearcoat scratches. Multi-stage wet compounding and orbital polishing eliminate scratches without repainting.',
+          actionType: 'Repair',
+        };
+      }
+      return {
+        method: 'Repainting',
+        reason: 'Recommended full panel repainting. Computerized OEM color-matching, basecoat application, and UV clearcoat baking restore paint depth and corrosion protection.',
+        actionType: 'Repair',
+      };
+    }
+    return {
+      method: 'Panel Repair',
+      reason: 'Standard certified bodyshop procedure restores component profile and safety integrity.',
+      actionType: 'Repair',
+    };
+  };
+
+  const renderCostEstimationSection = () => {
+    const hasDets = prediction?.detections && prediction.detections.length > 0;
+    const totalMin = prediction?.overallRepairCost?.range?.[0]
+      || prediction?.detections?.reduce((acc, d) => acc + (d.estimatedRepairCostRange?.[0] || 0), 0)
+      || (costSummary.grandTotal ? Math.round(costSummary.grandTotal * 0.85) : 0);
+    const totalMax = prediction?.overallRepairCost?.range?.[1]
+      || prediction?.detections?.reduce((acc, d) => acc + (d.estimatedRepairCostRange?.[1] || 0), 0)
+      || (costSummary.grandTotal ? Math.round(costSummary.grandTotal * 1.15) : 0);
+    const totalCostDisplay = totalMin > 0
+      ? `₹${totalMin.toLocaleString('en-IN')} – ₹${totalMax.toLocaleString('en-IN')}`
+      : 'Provisional (Pending Assessment)';
+
+    return (
+      <section className="card cost-estimation-section" id="cost-estimation" aria-label="Cost Estimation">
+        <div className="section-eyebrow">DASHBOARD • COST ESTIMATION</div>
+        <h3 className="section-heading-h3" style={{ fontSize: '20px', marginBottom: '6px' }}>
+          Repair Cost Estimation
+        </h3>
+        <p className="section-subtext" style={{ marginBottom: '18px' }}>
+          Component-wise damage repair cost calculated using OEM rate cards and neural cost regression.
+        </p>
+
+        {hasDets ? (
+          <div style={{ marginTop: '12px' }}>
+            <div
+              className="damage-table-wrapper"
+              style={{
+                overflowX: 'auto',
+                background: '#ffffff',
+                border: '1px solid #e2e8f0',
+                borderTopLeftRadius: '8px',
+                borderTopRightRadius: '8px',
+              }}
+            >
+              <table
+                style={{
+                  width: '100%',
+                  borderCollapse: 'collapse',
+                  textAlign: 'left',
+                  fontSize: '13.5px',
+                  minWidth: '580px',
+                }}
+              >
+                <thead>
+                  <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
+                    <th style={{ padding: '12px 16px', fontWeight: 700, color: '#334155', width: '22%' }}>Damage Type</th>
+                    <th style={{ padding: '12px 16px', fontWeight: 700, color: '#334155', width: '20%' }}>Mask Area</th>
+                    <th style={{ padding: '12px 16px', fontWeight: 700, color: '#334155', width: '22%' }}>Cost Estimation</th>
+                    <th style={{ padding: '12px 16px', fontWeight: 700, color: '#334155', width: '36%' }}>Explainable AI</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {prediction.detections.map((det, index) => {
+                    const rawClass = det.class || 'Damage';
+                    const formattedClass = rawClass.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+                    const comp = det.component;
+                    const actualMaskPx = det.maskAreaPixels ?? det.damageAreaPixels;
+                    const maskPct = det.maskAreaPercent;
+                    const areaDisplay = actualMaskPx && actualMaskPx > 0
+                      ? `${Math.round(actualMaskPx).toLocaleString('en-IN')} px${maskPct != null ? ` (${Number(maskPct).toFixed(2)}%)` : ''}`
+                      : 'No mask';
+                    const costDisplay = formatRange(det.estimatedRepairCostRange || det.annPrediction?.estimatedCostRange);
+
+                    const costExpl = det.costExplanation || (
+                      det.expectedPartsCost && det.expectedPartsCost > 0
+                        ? `Parts replacement (${formatINR(det.expectedPartsCost)}) and painting for ${comp || 'panel'}.`
+                        : det.expectedLaborCost && det.expectedPaintCost
+                        ? `Panel beating labour (${formatINR(det.expectedLaborCost)}) and refinishing (${formatINR(det.expectedPaintCost)}) for ${comp || 'panel'}.`
+                        : `${det.severity || 'Moderate'} severity surface restoration calibrated for ${comp || 'panel'}.`
+                    );
+
+                    return (
+                      <tr
+                        key={`cost-${det.class}-${index}`}
+                        style={{
+                          borderBottom: '1px solid #f1f5f9',
+                          background: index % 2 === 0 ? '#ffffff' : '#fafbfc',
+                        }}
+                      >
+                        <td style={{ padding: '12px 16px', fontWeight: 600, color: '#0f172a' }}>
+                          <div>{formattedClass}</div>
+                          {comp && comp !== 'General Panel' && (
+                            <div style={{ fontSize: '11.5px', color: '#64748b', fontWeight: 400, marginTop: '2px' }}>
+                              {comp}
+                            </div>
+                          )}
+                        </td>
+                        <td style={{ padding: '12px 16px', color: '#334155' }}>
+                          {areaDisplay}
+                        </td>
+                        <td style={{ padding: '12px 16px', fontWeight: 700, color: '#0f766e' }}>
+                          {costDisplay}
+                        </td>
+                        <td style={{ padding: '12px 16px', color: '#334155', lineHeight: 1.45 }}>
+                          {costExpl}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Clear Total Estimated Repair Cost Below Table */}
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                padding: '16px 20px',
+                background: '#f8fafc',
+                border: '1px solid #e2e8f0',
+                borderTop: 'none',
+                borderBottomLeftRadius: '8px',
+                borderBottomRightRadius: '8px',
+                flexWrap: 'wrap',
+                gap: '8px',
+              }}
+            >
+              <div>
+                <span style={{ fontSize: '14px', fontWeight: 700, color: '#334155' }}>
+                  Total Estimated Repair Cost
+                </span>
+                <span style={{ display: 'block', fontSize: '11.5px', color: '#64748b', marginTop: '2px' }}>
+                  Cumulative estimate from all detected component repairs.
+                </span>
+              </div>
+              <span style={{ fontSize: '20px', fontWeight: 800, color: '#0f766e' }}>
+                {totalCostDisplay}
+              </span>
+            </div>
+          </div>
+        ) : (
+          <div style={{ padding: '32px 20px', textAlign: 'center', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px' }}>
+            <p style={{ margin: '0 0 14px 0', color: '#64748b', fontSize: '14px' }}>
+              No vehicle assessment available. Please upload and assess a vehicle photograph first.
+            </p>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => setActiveTab('assessment')}
+              style={{ padding: '8px 18px', fontSize: '13px', fontWeight: 600 }}
+            >
+              Go to Damage Assessment
+            </button>
+          </div>
+        )}
+      </section>
+    );
+  };
+
+  const renderInsuranceClaimSection = () => renderInsuranceClaimEstimation();
+
+  const renderRepairGuideSection = () => {
+    const hasDetections = Boolean(prediction?.detections && prediction.detections.length > 0);
+
+    const REPAIR_PROCEDURES = {
+      'Paintless Dent Repair': {
+        steps: [
+          'Thoroughly wash and inspect the damaged panel using an LED reflection line board to delineate dent boundaries.',
+          'Access the reverse side of the metal panel through factory access plugs or window sill channels.',
+          'Apply progressive mechanical leverage using specialized stainless steel PDR rods directly against low points.',
+          'Use a blending hammer with a polished polymer tip to gently tap down crowned edges and relieve sheet metal tension.',
+          'Verify reflection lines across the panel from multiple angles to confirm the original contour is completely restored.'
+        ],
+        precautions: [
+          'Verify that the factory clearcoat and paint layers are completely unbroken without spider-web stress fractures.',
+          'Avoid excessive force on aluminum panels or double-wall structural sections which exhibit reduced elasticity.'
+        ],
+        professionalNotice: 'Recommended for non-creased metal dents with intact original paint. If metal is creased or access is blocked, professional bodyshop panel repair is recommended.'
+      },
+      'Scratch Removal': {
+        steps: [
+          'Decontaminate the panel surface using automotive clay bar and an isopropyl alcohol preparation solution.',
+          'Measure remaining clearcoat depth across the scratched region using a digital coating thickness gauge.',
+          'Perform ultra-fine abrasive wet-sanding using 2500–3000 grit silicone-carbide paper with lubrication blocks.',
+          'Machine-compound the sanded area with a dual-action orbital polisher and micro-abrasive cutting compound.',
+          'Finish with a foam polishing pad and apply high-grade sealant or ceramic protection coat.'
+        ],
+        precautions: [
+          'Do not sand through the clearcoat into the underlying color basecoat, especially along body ridges and sharp edges.',
+          'Avoid high rotary speeds or excessive friction heat that can burn or soften the clearcoat layer.'
+        ],
+        professionalNotice: 'Suitable for surface clearcoat scratches. If the scratch penetrates into primer or exposed sheet metal (fingernail catches), panel repainting is required.'
+      },
+      'Panel Repair': {
+        steps: [
+          'Strip existing paint and primer down to bare sheet metal in the immediate deformation area.',
+          'Weld temporary pulling pins along the depression trough and use a slide hammer or lever puller to draw out lows.',
+          'Perform hammer-and-dolly planishing to restore sheet metal profile within OEM factory tolerance.',
+          'Apply an ultra-thin layer of premium polyester body filler and block-sand flush with surrounding panel contour.',
+          'Spray 2K anti-corrosion epoxy primer surfacer over the repaired area and cure under infrared heat lamp.'
+        ],
+        precautions: [
+          'Ensure the reverse side of the panel is coated with anti-rust cavity spray after pin-welding heat exposure.',
+          'Do not apply body filler thicker than 3mm; proper metal planishing must restore the core profile first.'
+        ],
+        professionalNotice: 'Requires certified bodyshop sheet metal shaping equipment. Professional technician execution is recommended to prevent panel warping.'
+      },
+      'Repainting': {
+        steps: [
+          'Thoroughly degrease and scuff the entire panel to ensure optimal mechanical primer adhesion.',
+          'Mask all adjacent body panels, glass, rubber weatherstripping, and wheels with automotive masking film.',
+          'Spray 2K high-build primer surfacer over repairs, apply dry guide coat, and wet-sand smooth with 600–800 grit.',
+          'Apply 2–3 uniform coats of computerized OEM-matched basecoat inside a downdraft paint booth.',
+          'Apply 2 full coats of high-solids UV-protective clearcoat and bake at 60°C for 40 minutes for full cross-linking.'
+        ],
+        precautions: [
+          'Must be performed in a clean, dust-free paint booth with proper air filtration to prevent surface nibs.',
+          'Allow fresh paint to cure for at least 30 days before applying waxes or synthetic sealants.'
+        ],
+        professionalNotice: 'A professional paint booth and computerized spectrophotometer color matching are required to match factory OEM paint tone and orange peel texture.'
+      },
+      'Component Replacement': {
+        steps: [
+          'Disconnect vehicle 12V battery and isolate any proximate SRS airbag sensors or ADAS wiring harnesses.',
+          'Disassemble exterior trims, lighting assemblies, and associated mounting brackets.',
+          'Unfasten OEM mounting bolts or drill factory spot-welds along manufacturer cut lines.',
+          'Dry-fit the new genuine OEM replacement part to calibrate panel gaps and ensure flush alignment with adjacent bodywork.',
+          'Bolt and torque to manufacturer specification, apply seam sealer, and apply corrosion-preventative coatings.'
+        ],
+        precautions: [
+          'Always utilize genuine OEM or certified parts to maintain structural crash safety ratings.',
+          'Inspect underlying mounting aprons and crumple zone brackets for hidden deflection before fitting.'
+        ],
+        professionalNotice: 'Recommended because the component is damaged beyond labor repair limits. Professional installation by an authorized bodyshop is strongly recommended.'
+      },
+      'Professional Inspection': {
+        steps: [
+          'Mount vehicle on a calibrated 3D computerized laser chassis alignment bench.',
+          'Measure critical structural reference points (pillars, aprons, subframe rails) against OEM manufacturer blueprints.',
+          'Execute complete electronic diagnostic scan across ADAS sensors, forward-facing radar, front cameras, and SRS modules.',
+          'Conduct ultrasonic thickness testing and dye-penetrant inspection on structural welds and crumple zones.',
+          'Generate certified surveyor safety report and structural integrity compliance documentation.'
+        ],
+        precautions: [
+          'Do not operate vehicle on public roads until structural alignment and ADAS recalibration are certified.',
+          'Structural and pillar damage compromises crash protection and airbag trigger timing in subsequent collisions.'
+        ],
+        professionalNotice: 'MANDATORY SAFETY REQUIREMENT: Severe impact or structural component involvement requires authorized workshop laser alignment and certified safety surveyor sign-off.'
+      }
+    };
+
+    if (!hasDetections) {
+      return (
+        <div className="card" style={{ padding: '36px 24px', textAlign: 'center', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '10px' }}>
+          <h3 style={{ margin: '0 0 8px 0', fontSize: '18px', fontWeight: 700, color: '#0f172a' }}>
+            No Vehicle Assessment Available
+          </h3>
+          <p style={{ margin: '0 0 16px 0', color: '#64748b', fontSize: '14px', maxWidth: '520px', marginLeft: 'auto', marginRight: 'auto' }}>
+            Please upload and assess a vehicle photograph on the Damage Assessment page first to generate the reinforcement learning repair guide.
+          </p>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => setActiveTab('assessment')}
+            style={{ padding: '8px 20px', fontSize: '13.5px', fontWeight: 600 }}
+          >
+            Go to Damage Assessment
+          </button>
+        </div>
+      );
+    }
+
+    const activeIndex = Math.min(selectedRepairGuideIndex, prediction.detections.length - 1);
+    const det = prediction.detections[activeIndex] || prediction.detections[0];
+
+    const rawClass = det.class || 'Damage';
+    const formattedClass = rawClass.charAt(0).toUpperCase() + rawClass.slice(1).toLowerCase();
+    const severity = det.annPrediction?.predictedSeverity || det.severity || 'Moderate';
+    const component = det.component || 'General Exterior Panel';
+
+    const sevLower = String(severity).toLowerCase();
+    const sevColor = sevLower === 'severe' ? '#b91c1c' : sevLower === 'minor' ? '#047857' : '#b45309';
+    const sevBg = sevLower === 'severe' ? '#fef2f2' : sevLower === 'minor' ? '#ecfdf5' : '#fffbeb';
+    const sevBorder = sevLower === 'severe' ? '#fecaca' : sevLower === 'minor' ? '#a7f3d0' : '#fde68a';
+
+    const rlRec = det.rlRecommendation;
+    const recommendedMethod = rlRec?.strategyName || rlRec?.recommendation?.strategyName || 'Panel Repair';
+    const whyExplanation = rlRec?.shortReason || rlRec?.reason || rlRec?.recommendation?.shortReason || `${recommendedMethod} is recommended for the detected ${sevLower} ${formattedClass.toLowerCase()} on the ${component}.`;
+
+    const procedure = REPAIR_PROCEDURES[recommendedMethod] || REPAIR_PROCEDURES['Panel Repair'];
+    const isSafetyCritical = sevLower === 'severe' || recommendedMethod === 'Professional Inspection' || String(component).toLowerCase().includes('pillar') || String(component).toLowerCase().includes('chassis') || String(component).toLowerCase().includes('structural');
+
+    return (
+      <div className="repair-guide-container">
+        {/* Damage selector if multiple detections exist */}
+        {prediction.detections.length > 1 && (
+          <div style={{ marginBottom: '20px' }}>
+            <span style={{ fontSize: '12px', fontWeight: 700, color: '#475569', textTransform: 'uppercase', letterSpacing: '0.04em', display: 'block', marginBottom: '8px' }}>
+              Select Detected Damage ({prediction.detections.length} Total)
+            </span>
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+              {prediction.detections.map((d, idx) => {
+                const dClass = d.class ? (d.class.charAt(0).toUpperCase() + d.class.slice(1).toLowerCase()) : 'Damage';
+                const dSev = d.annPrediction?.predictedSeverity || d.severity || 'Moderate';
+                const dComp = d.component || `Region ${idx + 1}`;
+                const isSelected = idx === activeIndex;
+                return (
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={() => setSelectedRepairGuideIndex(idx)}
+                    style={{
+                      padding: '8px 14px',
+                      borderRadius: '6px',
+                      fontSize: '12.5px',
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                      border: isSelected ? '2px solid #0d9488' : '1px solid #cbd5e1',
+                      background: isSelected ? '#f0fdf4' : '#ffffff',
+                      color: isSelected ? '#166534' : '#334155',
+                      transition: 'all 0.15s ease',
+                    }}
+                  >
+                    Damage {idx + 1}: {dClass} ({dSev} - {dComp})
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* Main Repair Guide Card */}
+        <div className="card" style={{ padding: '24px 28px', borderRadius: '10px', border: '1px solid #e2e8f0', background: '#ffffff', marginBottom: '24px' }}>
+          {/* Top Details Grid */}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '14px', background: '#f8fafc', padding: '16px 20px', borderRadius: '8px', border: '1px solid #e2e8f0', marginBottom: '24px' }}>
+            <div>
+              <span style={{ fontSize: '11px', fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.04em' }}>Detected Damage</span>
+              <div style={{ fontSize: '15px', fontWeight: 700, color: '#0f172a', marginTop: '2px' }}>{formattedClass}</div>
+            </div>
+            <div>
+              <span style={{ fontSize: '11px', fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.04em' }}>Severity</span>
+              <div style={{ marginTop: '2px' }}>
+                <span style={{ display: 'inline-block', padding: '2px 10px', borderRadius: '12px', fontSize: '12px', fontWeight: 700, color: sevColor, background: sevBg, border: `1px solid ${sevBorder}` }}>
+                  {severity}
+                </span>
+              </div>
+            </div>
+            <div>
+              <span style={{ fontSize: '11px', fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.04em' }}>Affected Component</span>
+              <div style={{ fontSize: '15px', fontWeight: 700, color: '#0f172a', marginTop: '2px' }}>{component}</div>
+            </div>
+          </div>
+
+          {/* Recommended Repair Method */}
+          <div style={{ marginBottom: '24px' }}>
+            <span style={{ fontSize: '12px', fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+              Recommended Repair Method
+            </span>
+            <div style={{ marginTop: '6px', padding: '16px 20px', background: isSafetyCritical ? '#fef2f2' : '#f0fdf4', border: `1px solid ${isSafetyCritical ? '#fecaca' : '#bbf7d0'}`, borderLeft: `5px solid ${isSafetyCritical ? '#dc2626' : '#10b981'}`, borderRadius: '8px' }}>
+              <h2 style={{ margin: '0 0 4px 0', fontSize: '22px', fontWeight: 800, color: isSafetyCritical ? '#991b1b' : '#166534' }}>
+                {recommendedMethod}
+              </h2>
+              <span style={{ fontSize: '12px', color: isSafetyCritical ? '#b91c1c' : '#15803d', fontWeight: 600 }}>
+                {isSafetyCritical ? 'Safety-Critical Recommendation (Q-Learning Safety Guard Applied)' : 'Optimal Repair Method Selected by Q-Learning Policy'}
+              </span>
+            </div>
+          </div>
+
+          {/* Why this method? */}
+          <div style={{ marginBottom: '24px' }}>
+            <h4 style={{ margin: '0 0 6px 0', fontSize: '15px', fontWeight: 700, color: '#0f172a' }}>
+              Why this method?
+            </h4>
+            <p style={{ margin: 0, fontSize: '14px', color: '#334155', lineHeight: 1.5, background: '#f8fafc', padding: '14px 18px', borderRadius: '8px', border: '1px solid #e2e8f0' }}>
+              {whyExplanation}
+            </p>
+          </div>
+
+          {/* Repair Procedure */}
+          <div>
+            <h4 style={{ margin: '0 0 14px 0', fontSize: '15px', fontWeight: 700, color: '#0f172a' }}>
+              Repair Procedure
+            </h4>
+
+            {/* Relevant repair steps */}
+            <div style={{ marginBottom: '18px' }}>
+              <div style={{ fontSize: '12px', fontWeight: 700, color: '#475569', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: '8px' }}>
+                Relevant Repair Steps
+              </div>
+              <ol style={{ margin: 0, paddingLeft: '20px', display: 'flex', flexDirection: 'column', gap: '8px', fontSize: '13.5px', color: '#334155', lineHeight: 1.5 }}>
+                {procedure.steps.map((step, sIdx) => (
+                  <li key={sIdx}>{step}</li>
+                ))}
+              </ol>
+            </div>
+
+            {/* Necessary precautions */}
+            <div style={{ marginBottom: '18px' }}>
+              <div style={{ fontSize: '12px', fontWeight: 700, color: '#475569', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: '8px' }}>
+                Necessary Precautions
+              </div>
+              <ul style={{ margin: 0, paddingLeft: '20px', display: 'flex', flexDirection: 'column', gap: '6px', fontSize: '13.5px', color: '#334155', lineHeight: 1.5 }}>
+                {procedure.precautions.map((prec, pIdx) => (
+                  <li key={pIdx}>{prec}</li>
+                ))}
+              </ul>
+            </div>
+
+            {/* Professional assistance */}
+            <div style={{ padding: '14px 18px', background: isSafetyCritical ? '#fffbeb' : '#f8fafc', border: `1px solid ${isSafetyCritical ? '#fde68a' : '#e2e8f0'}`, borderLeft: `4px solid ${isSafetyCritical ? '#d97706' : '#64748b'}`, borderRadius: '6px', fontSize: '13px', color: isSafetyCritical ? '#92400e' : '#475569', lineHeight: 1.5 }}>
+              <strong>Professional Assistance Notice: </strong>
+              <span>{procedure.professionalNotice}</span>
+            </div>
+          </div>
+        </div>
+
+        {/* Footer Actions */}
+        <div style={{ display: 'flex', gap: '12px', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={() => setActiveTab('assessment')}
+            style={{ padding: '9px 18px', fontSize: '13.5px', fontWeight: 600 }}
+          >
+            Back to Damage Assessment
+          </button>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => { setActiveTab('workshops'); setSelectedGarageDetails(null); }}
+            style={{ padding: '9px 20px', fontSize: '13.5px', fontWeight: 600 }}
+          >
+            Check Nearby Garages
+          </button>
+        </div>
+      </div>
+    );
+  };
+
+
   const hasDetections = Boolean(prediction?.detections && prediction.detections.length > 0);
 
   return (
@@ -748,11 +1892,11 @@ function App() {
       {/* Top Header */}
       <header className="topbar">
         <div className="brand-group">
-          <a className="brand" href="#home" aria-label="AutoSure home">
+          <a className="brand" href="#home" aria-label="AI Car Damage Assessment">
             <span className="brand-mark" aria-hidden="true">A</span>
-            <span>AutoSure <span className="brand-light">Enterprise AI</span></span>
+            <span>AI Car Damage <span className="brand-light">Assessment</span></span>
           </a>
-          <span className="version-tag">v2.0 CV + ML</span>
+          <span className="version-tag">v2.0</span>
         </div>
 
         <nav className="top-nav" aria-label="Main Navigation">
@@ -761,48 +1905,35 @@ function App() {
             className={`nav-tab ${activeTab === 'assessment' ? 'active' : ''}`}
             onClick={() => setActiveTab('assessment')}
           >
-            Damage Inspection
+            Damage Assessment
           </button>
           <button
             type="button"
             className={`nav-tab ${activeTab === 'cost' ? 'active' : ''}`}
             onClick={() => setActiveTab('cost')}
           >
-            Cost Breakdown
+            Cost Estimation
           </button>
           <button
             type="button"
             className={`nav-tab ${activeTab === 'insurance' ? 'active' : ''}`}
             onClick={() => setActiveTab('insurance')}
           >
-            Insurance Claims
+            Insurance Claim
           </button>
           <button
             type="button"
             className={`nav-tab ${activeTab === 'workshops' ? 'active' : ''}`}
-            onClick={() => setActiveTab('workshops')}
+            onClick={() => { setActiveTab('workshops'); setSelectedGarageDetails(null); }}
           >
-            Nearby Service Centres {repairCentres.length > 0 && <span className="nav-badge">{repairCentres.length}</span>}
+            Nearby Garages {repairCentres.length > 0 && <span className="nav-badge">{repairCentres.length}</span>}
           </button>
           <button
             type="button"
-            className={`nav-tab ${activeTab === 'rl' ? 'active' : ''}`}
-            onClick={() => {
-              setActiveTab('rl');
-              loadRlStatus();
-              if (!rlSandboxResult) {
-                handleQueryRlSandbox();
-              }
-            }}
+            className={`nav-tab ${activeTab === 'verification' ? 'active' : ''}`}
+            onClick={() => setActiveTab('verification')}
           >
-            Repair Strategy
-          </button>
-          <button
-            type="button"
-            className={`nav-tab ${activeTab === 'history' ? 'active' : ''}`}
-            onClick={() => setActiveTab('history')}
-          >
-            Assessment History
+            Report Verification
           </button>
         </nav>
 
@@ -852,35 +1983,42 @@ function App() {
                   className={`menu-panel-item ${activeTab === 'assessment' ? 'active' : ''}`}
                   onClick={() => { setActiveTab('assessment'); setMenuOpen(false); }}
                 >
-                  Damage Inspection
+                  Damage Assessment
                 </button>
                 <button
                   type="button"
                   className={`menu-panel-item ${activeTab === 'cost' ? 'active' : ''}`}
                   onClick={() => { setActiveTab('cost'); setMenuOpen(false); }}
                 >
-                  Cost Breakdown
+                  Cost Estimation
                 </button>
                 <button
                   type="button"
                   className={`menu-panel-item ${activeTab === 'insurance' ? 'active' : ''}`}
                   onClick={() => { setActiveTab('insurance'); setMenuOpen(false); }}
                 >
-                  Insurance Claims
+                  Insurance Claim
+                </button>
+                <button
+                  type="button"
+                  className={`menu-panel-item ${activeTab === 'repair-guide' ? 'active' : ''}`}
+                  onClick={() => { setActiveTab('repair-guide'); setMenuOpen(false); }}
+                >
+                  Repair Guide
                 </button>
                 <button
                   type="button"
                   className={`menu-panel-item ${activeTab === 'workshops' ? 'active' : ''}`}
-                  onClick={() => { setActiveTab('workshops'); setMenuOpen(false); }}
+                  onClick={() => { setActiveTab('workshops'); setSelectedGarageDetails(null); setMenuOpen(false); }}
                 >
-                  Find a Garage
+                  Nearby Garages
                 </button>
                 <button
                   type="button"
-                  className={`menu-panel-item ${activeTab === 'feedback' ? 'active' : ''}`}
-                  onClick={() => { setActiveTab('feedback'); setMenuOpen(false); loadFeedbackReviews(); }}
+                  className={`menu-panel-item ${activeTab === 'verification' ? 'active' : ''}`}
+                  onClick={() => { setActiveTab('verification'); setMenuOpen(false); }}
                 >
-                  Customer Feedback
+                  Report Verification
                 </button>
                 <button
                   type="button"
@@ -888,23 +2026,6 @@ function App() {
                   onClick={() => { setActiveTab('history'); setMenuOpen(false); }}
                 >
                   Assessment History
-                </button>
-
-                <div className="menu-panel-divider" />
-
-                <button
-                  type="button"
-                  className={`menu-panel-item menu-highlight-item ${activeTab === 'verification' ? 'active' : ''}`}
-                  onClick={() => {
-                    setActiveTab('verification');
-                    setMenuOpen(false);
-                    const targetId = verifyReportIdInput || prediction?.claimId;
-                    if (targetId && !verificationResult) {
-                      handleVerifyClaim(targetId);
-                    }
-                  }}
-                >
-                  Report Verification
                 </button>
               </div>
             </div>
@@ -975,15 +2096,15 @@ function App() {
           <div className="ribbon-badge-group">
             {vehicleConfirmationStatus === 'confirmed' ? (
               <span className="tier-badge" style={{ background: '#146050', color: '#fff' }}>
-                ✓ Confirmed {currentModelObj?.category || 'SUV'}
+                Confirmed {currentModelObj?.category || 'SUV'}
               </span>
             ) : vehicleConfirmationStatus === 'corrected' ? (
               <span className="tier-badge" style={{ background: '#1e537e', color: '#fff' }}>
-                ✓ User Selected
+                User Selected
               </span>
             ) : vehicleConfirmationStatus === 'unknown' ? (
               <span className="tier-badge" style={{ background: '#b56c0a', color: '#fff' }}>
-                ℹ Unidentified Baseline
+                Unidentified Baseline
               </span>
             ) : (
               <span className="tier-badge">
@@ -997,7 +2118,7 @@ function App() {
               style={{ fontSize: '12px', padding: '4px 8px', marginLeft: '6px' }}
               onClick={handleOpenChangeModal}
             >
-              Search All ↗
+              Change Vehicle
             </button>
           </div>
         </div>
@@ -1008,22 +2129,17 @@ function App() {
         {/* TAB 1: DAMAGE INSPECTION & UPLOAD */}
         {activeTab === 'assessment' && (
           <>
-            <div className="eyebrow">
-              <span className="eyebrow-dot" /> VEHICLE DAMAGE INSPECTION &amp; LOCALIZATION
+            <div className="page-header-clean" style={{ marginBottom: '18px' }}>
+              <h1 style={{ margin: 0, fontSize: '26px' }}>Damage Assessment</h1>
             </div>
-            <h1>Automated Car Damage Assessment</h1>
-            <p className="intro">
-              Upload a vehicle photo to detect dents, scratches, cracks, and localized components with YOLO segmentation and spatial overlap mapping.
-            </p>
 
             {/* Automatic Vehicle Recognition Confirmation Card */}
             {prediction?.vehicleRecognition && vehicleConfirmationStatus === 'pending' && (
               <section className="vehicle-confirm-card" aria-label="Vehicle model confirmation">
                 <div className="confirm-header">
-                  <span className="confirm-icon" aria-hidden="true">🚗</span>
                   <div>
-                    <span className="confirm-eyebrow">AUTOMATIC VEHICLE RECOGNITION (OPTIONAL CONFIRMATION)</span>
-                    <h2 className="confirm-title">Is this the correct vehicle?</h2>
+                    <span className="confirm-eyebrow">VEHICLE RECOGNITION</span>
+                    <h2 className="confirm-title">Confirm Vehicle Model</h2>
                   </div>
                 </div>
 
@@ -1056,13 +2172,6 @@ function App() {
                   </div>
                 )}
 
-                {/* Explanation or Uncertainty Warning */}
-                {prediction.vehicleRecognition.explanation && (
-                  <div className="uncertainty-note-box">
-                    <strong>Visual Inspection:</strong> {prediction.vehicleRecognition.explanation}
-                  </div>
-                )}
-
                 {/* Candidate Models if Uncertain */}
                 {prediction.vehicleRecognition.candidateModels && prediction.vehicleRecognition.candidateModels.length > 1 && (
                   <div className="candidates-section">
@@ -1091,21 +2200,21 @@ function App() {
                     className="confirm-primary-btn"
                     onClick={handleConfirmVehicle}
                   >
-                    ✓ Confirm Vehicle
+                    Confirm Vehicle
                   </button>
                   <button
                     type="button"
                     className="confirm-secondary-btn"
                     onClick={handleOpenChangeModal}
                   >
-                    ✎ Change Vehicle
+                    Change Vehicle
                   </button>
                   <button
                     type="button"
                     className="confirm-unknown-btn"
                     onClick={handleUnknownVehicle}
                   >
-                    ❓ I don't know my vehicle model
+                    Unidentified Vehicle
                   </button>
                 </div>
               </section>
@@ -1116,17 +2225,16 @@ function App() {
               <div className="vehicle-confirmed-banner" role="status">
                 <div className="confirmed-banner-left">
                   <span className="banner-badge-success">
-                    {vehicleConfirmationStatus === 'confirmed' ? '✓ CONFIRMED VEHICLE' : '✓ USER SELECTED VEHICLE'}
+                    {vehicleConfirmationStatus === 'confirmed' ? 'CONFIRMED VEHICLE' : 'USER SELECTED VEHICLE'}
                   </span>
                   <strong>{prediction.vehicle?.displayName || `${selectedMake} ${currentModelObj?.model || ''}`}</strong>
-                  <span>• Confirmed OEM Part Rate Card Active</span>
                 </div>
                 <button
                   type="button"
                   className="small-link-btn"
                   onClick={handleOpenChangeModal}
                 >
-                  Change Vehicle ↗
+                  Change
                 </button>
               </div>
             )}
@@ -1135,15 +2243,15 @@ function App() {
             {vehicleConfirmationStatus === 'unknown' && prediction && (
               <div className="vehicle-unknown-banner" role="status">
                 <div className="unknown-banner-left">
-                  <span className="banner-badge-warning">ℹ UNIDENTIFIED VEHICLE</span>
-                  <span>General repair-cost estimate provided. Disclosing that vehicle-specific OEM pricing data is unavailable.</span>
+                  <span className="banner-badge-warning">UNIDENTIFIED VEHICLE</span>
+                  <span>General repair-cost estimate provided. Vehicle-specific OEM pricing data is unavailable.</span>
                 </div>
                 <button
                   type="button"
                   className="small-link-btn"
                   onClick={handleOpenChangeModal}
                 >
-                  Select Known Vehicle ↗
+                  Select Known Vehicle
                 </button>
               </div>
             )}
@@ -1159,81 +2267,157 @@ function App() {
                   </div>
                 </div>
 
-                <input
-                  ref={inputRef}
-                  className="visually-hidden"
-                  id="photo-upload"
-                  type="file"
-                  accept="image/*"
-                  onChange={handleInputChange}
-                />
+                {/* Perspective Mode Switcher */}
+                <div style={{ display: 'flex', gap: '8px', marginBottom: '14px' }}>
+                  <button
+                    type="button"
+                    style={{
+                      flex: 1,
+                      padding: '7px 12px',
+                      fontSize: '13px',
+                      fontWeight: 600,
+                      borderRadius: '6px',
+                      border: '1px solid #cbd5e1',
+                      background: inspectionMode === 'single' ? '#146050' : '#ffffff',
+                      color: inspectionMode === 'single' ? '#ffffff' : '#475569',
+                      cursor: 'pointer',
+                    }}
+                    onClick={() => setInspectionMode('single')}
+                  >
+                    Single Image
+                  </button>
+                  <button
+                    type="button"
+                    style={{
+                      flex: 1,
+                      padding: '7px 12px',
+                      fontSize: '13px',
+                      fontWeight: 600,
+                      borderRadius: '6px',
+                      border: '1px solid #cbd5e1',
+                      background: inspectionMode === 'multi' ? '#146050' : '#ffffff',
+                      color: inspectionMode === 'multi' ? '#ffffff' : '#475569',
+                      cursor: 'pointer',
+                    }}
+                    onClick={() => setInspectionMode('multi')}
+                  >
+                    Multi-Angle Images
+                  </button>
+                </div>
 
-                {imageUrl ? (
-                  <div className="image-preview-wrap">
-                    <img className="image-preview" src={imageUrl} alt={`Uploaded damage: ${fileName}`} />
-                    <div className="preview-caption">
-                      <span className="file-icon" aria-hidden="true">▧</span>
-                      <span className="file-name">{fileName}</span>
-                      <button className="text-button" type="button" onClick={() => inputRef.current?.click()}>
-                        Change Photo
+                {inspectionMode === 'single' ? (
+                  <>
+                    <input
+                      ref={inputRef}
+                      className="visually-hidden"
+                      id="photo-upload"
+                      type="file"
+                      accept="image/*"
+                      onChange={handleInputChange}
+                    />
+
+                    {imageUrl ? (
+                      <div className="image-preview-wrap">
+                        <img className="image-preview" src={imageUrl} alt={`Uploaded damage: ${fileName}`} />
+                        <div className="preview-caption">
+                          <span className="file-name">{fileName}</span>
+                          <button className="text-button" type="button" onClick={() => inputRef.current?.click()}>
+                            Change Photo
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <button
+                        className="drop-zone"
+                        type="button"
+                        onClick={() => inputRef.current?.click()}
+                        onDragOver={(event) => event.preventDefault()}
+                        onDrop={handleDrop}
+                      >
+                        <span className="upload-icon" aria-hidden="true">
+                          <svg viewBox="0 0 24 24" fill="none">
+                            <path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5M4 15v4a1 1 0 001 1h14a1 1 0 001-1v-4" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/>
+                          </svg>
+                        </span>
+                        <span className="drop-title">
+                          Click to upload <span>or drag and drop</span>
+                        </span>
+                        <span className="drop-help">JPG, PNG, or WEBP (Max 12 MB)</span>
+                      </button>
+                    )}
+                  </>
+                ) : (
+                  <div className="multi-angle-upload-grid" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px', marginBottom: '12px' }}>
+                    {[
+                      { key: 'front', label: 'Front View' },
+                      { key: 'rear', label: 'Rear View' },
+                      { key: 'left', label: 'Left Side' },
+                      { key: 'right', label: 'Right Side' },
+                    ].map(({ key, label }) => (
+                      <div
+                        key={key}
+                        style={{
+                          border: '1px dashed #cbd5e1',
+                          borderRadius: '8px',
+                          padding: '10px',
+                          textAlign: 'center',
+                          background: multiPreviews[key] ? '#f8fafc' : '#ffffff',
+                        }}
+                      >
+                        <span style={{ fontSize: '11px', fontWeight: 700, color: '#64748b', display: 'block', marginBottom: '6px' }}>
+                          {label}
+                        </span>
+                        {multiPreviews[key] ? (
+                          <div>
+                            <img
+                              src={multiPreviews[key]}
+                              alt={label}
+                              style={{ width: '100%', height: '70px', objectFit: 'cover', borderRadius: '4px' }}
+                            />
+                            <label style={{ display: 'block', marginTop: '4px', fontSize: '11px', color: '#146050', cursor: 'pointer', fontWeight: 600 }}>
+                              Change
+                              <input
+                                type="file"
+                                accept="image/*"
+                                style={{ display: 'none' }}
+                                onChange={(e) => handleMultiFileChange(key, e.target.files?.[0])}
+                              />
+                            </label>
+                          </div>
+                        ) : (
+                          <label style={{ display: 'block', height: '70px', lineHeight: '70px', cursor: 'pointer', color: '#94a3b8', fontSize: '12px', border: '1px solid #e2e8f0', borderRadius: '4px' }}>
+                            + Add Photo
+                            <input
+                              type="file"
+                              accept="image/*"
+                              style={{ display: 'none' }}
+                              onChange={(e) => handleMultiFileChange(key, e.target.files?.[0])}
+                            />
+                          </label>
+                        )}
+                      </div>
+                    ))}
+                    <div style={{ gridColumn: 'span 2' }}>
+                      <button
+                        type="button"
+                        style={{ width: '100%', padding: '10px', background: '#146050', color: '#ffffff', border: 'none', borderRadius: '6px', fontWeight: 700, cursor: 'pointer' }}
+                        disabled={loading || !Object.values(multiFiles).some(Boolean)}
+                        onClick={executeMultiAnalysis}
+                      >
+                        {loading ? 'Analyzing Damage...' : 'Analyze Damage'}
                       </button>
                     </div>
                   </div>
-                ) : (
-                  <button
-                    className="drop-zone"
-                    type="button"
-                    onClick={() => inputRef.current?.click()}
-                    onDragOver={(event) => event.preventDefault()}
-                    onDrop={handleDrop}
-                  >
-                    <span className="upload-icon" aria-hidden="true">
-                      <svg viewBox="0 0 24 24" fill="none">
-                        <path d="M12 16V4m0 0L7.5 8.5M12 4l4.5 4.5M4 15v4a1 1 0 001 1h14a1 1 0 001-1v-4" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/>
-                      </svg>
-                    </span>
-                    <span className="drop-title">
-                      Click to upload <span>or drag and drop</span>
-                    </span>
-                    <span className="drop-help">JPG, PNG, or WEBP · Max 12 MB</span>
-                  </button>
                 )}
 
-                {/* Policy Quick Settings */}
-                <div className="policy-quick-box">
-                  <div className="policy-toggle-row">
-                    <label className="toggle-label" htmlFor="zeroDepSwitch">
-                      <input
-                        id="zeroDepSwitch"
-                        type="checkbox"
-                        checked={isZeroDep}
-                        onChange={(e) => setIsZeroDep(e.target.checked)}
-                      />
-                      <span>Zero-Depreciation (Nil Dep) Add-on</span>
-                    </label>
-                  </div>
-                  <div className="deductible-row">
-                    <span>Compulsory Deductible:</span>
-                    <select
-                      value={deductible}
-                      onChange={(e) => setDeductible(Number(e.target.value))}
-                      className="mini-select"
-                    >
-                      <option value="1000">₹1,000 (&le;1500cc)</option>
-                      <option value="2000">₹2,000 (&gt;1500cc SUV)</option>
-                      <option value="5000">₹5,000 (Voluntary)</option>
-                    </select>
-                  </div>
-                </div>
-
-                {error && <p className="error-message" role="alert">{error}</p>}
-                <p className="privacy-help">
-                  <span aria-hidden="true">◉</span> Image is processed locally with privacy-first neural inference.
+                {error && <p className="error-message" role="alert" style={{ marginTop: '10px' }}>{error}</p>}
+                <p className="privacy-help" style={{ fontSize: '11.5px', color: '#94a3b8', marginTop: '12px' }}>
+                  ◉ Image is processed locally with privacy-first neural inference.
                 </p>
               </div>
 
-              {/* Right Column: Model Predictions & Damage Mapping */}
-              <div className={`card assessment-card ${imageUrl ? 'is-ready' : ''}`} aria-live="polite">
+              {/* Right Column: Damage Assessment & Component Mapping */}
+              <div className={`card assessment-card ${imageUrl || prediction ? 'is-ready' : ''}`} aria-live="polite">
                 <div className="section-heading">
                   <span className="step-number">2</span>
                   <div>
@@ -1252,299 +2436,401 @@ function App() {
                   <div className="empty-state">
                     <div className="loading-indicator" aria-hidden="true" />
                     <strong>Analyzing Vehicle Image</strong>
-                    <span>Running YOLO26n-seg, component mapping, and cost regression…</span>
+                    <span>Running YOLO segmentation, component mapping, and cost regression…</span>
                   </div>
                 ) : prediction ? (
                   <>
-                    {/* Quality Banner */}
-                    {prediction.quality && (
-                      <div className={`quality-banner ${prediction.quality.is_acceptable ? 'good' : 'warning'}`}>
-                        <span>
-                          <strong>Image Quality:</strong> Sharpness {prediction.quality.sharpness_score}
-                          {prediction.quality.warnings.length > 0 && ` • ${prediction.quality.warnings.join(' ')}`}
-                        </span>
-                      </div>
-                    )}
-
-                    {/* Image Viewer with Toggle */}
-                    <div className="image-viewer-box">
-                      <div className="image-toggle-bar">
+                    {/* Damage Visualisation: Original Photo & AI Segmentation Overlay */}
+                    <div className="damage-visualisation-section" style={{ marginBottom: '20px' }}>
+                      <div className="image-toggle-bar" style={{ marginBottom: '10px' }}>
                         <span className="sample-label">
-                          <span /> {showOriginal ? 'ORIGINAL PHOTO' : 'AI SEGMENTATION OVERLAY'}
+                          DAMAGE VISUALISATION
                         </span>
                         <button
                           type="button"
                           className="toggle-view-btn"
                           onClick={() => setShowOriginal(!showOriginal)}
                         >
-                          {showOriginal ? 'Show AI Masks' : 'Show Original'}
+                          {showOriginal ? 'Switch to AI Overlay' : 'Switch to Original'}
                         </button>
                       </div>
 
-                      <img
-                        className="prediction-image"
-                        src={showOriginal ? imageUrl : prediction.annotatedImage}
-                        alt="Vehicle damage analysis"
-                      />
-                    </div>
-
-                    {/* Overall Summary Bar */}
-                    <div className="summary-pills-bar">
-                      <div className="summary-pill">
-                        <span className="pill-title">DAMAGES</span>
-                        <span className="pill-value">{prediction.totalDetections || 0} Instances</span>
-                      </div>
-                      <div className="summary-pill highlight">
-                        <span className="pill-title">REPAIR COST</span>
-                        <span className="pill-value">{formatRange(prediction.overallRepairCost?.range)}</span>
-                      </div>
-                      <div className="summary-pill claim">
-                        <span className="pill-title">CLAIM PAYOUT</span>
-                        <span className="pill-value">{formatRange(prediction.insuranceClaim?.estimatedClaimRange)}</span>
-                      </div>
-                    </div>
-
-
-
-                    {/* Anomaly Warning Flags */}
-                    {prediction.anomalyFlags && prediction.anomalyFlags.length > 0 && (
-                      <div className="anomaly-warning-box">
-                        <span className="warning-icon">⚠</span>
-                        <div>
-                          <strong>Claim Anomaly Alert:</strong>
-                          <ul>
-                            {prediction.anomalyFlags.map((flag, idx) => (
-                              <li key={idx}>{flag}</li>
-                            ))}
-                          </ul>
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Assessment Report Verification Banner */}
-                    <div className="report-verification-strip">
-                      <div className="report-strip-meta">
-                        <span className="report-strip-label">REPORT ID:</span>
-                        <span className="report-strip-id">{prediction.claimId || prediction.blockchain?.claimId}</span>
-                        <span className={`report-status-tag ${prediction.blockchain?.isRegistered || prediction.blockchain?.status === 'REGISTERED_ON_CHAIN' ? 'verified' : 'ready'}`}>
-                          {prediction.blockchain?.isRegistered || prediction.blockchain?.status === 'REGISTERED_ON_CHAIN' ? 'Ledger Verified' : 'Registered'}
-                        </span>
-                      </div>
-                      <button
-                        type="button"
-                        className="report-strip-btn"
-                        onClick={() => {
-                          setVerifyReportIdInput(prediction.claimId);
-                          setActiveTab('verification');
-                          handleVerifyClaim(prediction.claimId);
+                      <div
+                        className="visualisation-grid"
+                        style={{
+                          display: 'grid',
+                          gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))',
+                          gap: '14px',
                         }}
                       >
-                        Verify Report Integrity →
-                      </button>
-                    </div>
-
-                    {/* SECTION: RL Intelligent Repair Strategy */}
-                    {prediction.rlRecommendation && (
-                      <section className="rl-strategy-card" aria-label="RL Intelligent Repair Recommendation">
-                        <div className="rl-card-header">
-                          <div className="rl-title-wrap">
-                            <span className="rl-icon-badge">🤖</span>
-                            <div>
-                              <h3>RL-Based Intelligent Repair Strategy</h3>
-                              <p className="rl-subtitle">Q-Learning Policy (Safety-First Multi-Objective Optimization)</p>
-                            </div>
-                          </div>
-                          <div>
-                            <span className="rl-policy-tag">
-                              <span className="rl-pulse"></span> Q-Policy Active
-                            </span>
-                          </div>
-                        </div>
-
-                        <div className="rl-recommended-box">
-                          <div className="rl-rec-primary-row">
-                            <span className="rl-rec-label">RECOMMENDED PRIMARY PROCEDURE</span>
-                            <span className="rl-rec-name">{prediction.rlRecommendation.primaryStrategy}</span>
-                          </div>
-                          <p className="rl-justification">{prediction.rlRecommendation.safetyNotice}</p>
-                          <div className="rl-metrics-row">
-                            <div className="rl-metric-cell">
-                              <span>Estimated RL Cost</span>
-                              <strong>{formatINR(prediction.rlRecommendation.totalEstimatedCost || 0)}</strong>
-                            </div>
-                            <div className="rl-metric-cell">
-                              <span>Turnaround Duration</span>
-                              <strong>{prediction.rlRecommendation.estimatedTurnaroundFormatted}</strong>
-                            </div>
-                            <div className="rl-metric-cell">
-                              <span>Safety Escalation</span>
-                              <strong style={{ color: prediction.rlRecommendation.safetyEscalationRequired ? '#dc2626' : '#16a34a' }}>
-                                {prediction.rlRecommendation.safetyEscalationRequired ? 'Mandatory Inspection' : 'Standard Certified Repair'}
-                              </strong>
-                            </div>
-                          </div>
-                        </div>
-
-                        <div className="rl-action-row">
-                          <button
-                            type="button"
-                            className="rl-btn primary"
-                            onClick={() => {
-                              setActiveTab('rl');
-                              loadRlStatus();
-                              if (!rlSandboxResult) {
-                                handleQueryRlSandbox();
-                              }
+                        {/* Original Uploaded Photo */}
+                        <div
+                          style={{
+                            background: '#ffffff',
+                            border: '1px solid #e2e8f0',
+                            borderRadius: '8px',
+                            overflow: 'hidden',
+                          }}
+                        >
+                          <div
+                            style={{
+                              padding: '8px 12px',
+                              background: '#f8fafc',
+                              borderBottom: '1px solid #e2e8f0',
+                              display: 'flex',
+                              justifyContent: 'space-between',
+                              alignItems: 'center',
                             }}
                           >
-                            🤖 View Full RL Strategy, Q-Values &amp; Viva Demo →
-                          </button>
-                        </div>
-                      </section>
-                    )}
-
-                    {/* SECTION: Recommended Service Centre Preview */}
-                    {repairCentres.length > 0 && repairCentres[0] && (
-                      <section className="garage-rec-card" aria-label="Recommended Service Centre">
-                        <div className="garage-rec-header">
-                          <div>
-                            <span className="garage-rec-kicker">Recommended Service Centre</span>
-                            <h4 className="garage-rec-name">{repairCentres[0].name}</h4>
-                            <p className="garage-rec-addr">{repairCentres[0].address}</p>
-                          </div>
-                          <span className="rec-match-badge">Recommended</span>
-                        </div>
-
-                        <div className="garage-rec-details">
-                          <div className="garage-detail-pills">
-                            <span className="detail-pill">Direct Distance: {repairCentres[0].distanceKm} km</span>
-                            <span className="detail-pill">Est. Travel: ~{repairCentres[0].estimatedTravelTime}</span>
-                            <span className="detail-pill">
-                              {repairCentres[0].rating ? `Rating: ${repairCentres[0].rating} / 5.0 (${repairCentres[0].review_count || 0} reviews)` : 'Unrated'}
+                            <span style={{ fontSize: '12px', fontWeight: 700, color: '#334155' }}>
+                              Original Uploaded Photograph
                             </span>
-                            {repairCentres[0].recommendationReason && (
-                              <span className="detail-pill highlight">{repairCentres[0].recommendationReason}</span>
-                            )}
+                            <span style={{ fontSize: '11px', color: '#64748b' }}>Original</span>
                           </div>
+                          <div
+                            style={{
+                              height: '240px',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              background: '#0f172a',
+                            }}
+                          >
+                            <img
+                              src={imageUrl}
+                              alt="Original vehicle photograph"
+                              style={{ maxWidth: '100%', maxHeight: '240px', objectFit: 'contain' }}
+                            />
+                          </div>
+                        </div>
 
-                          <div className="garage-rec-actions">
-                            <button
-                              type="button"
-                              className="view-route-btn"
-                              onClick={() => {
-                                setSelectedGarageForRoute(repairCentres[0]);
-                                setActiveTab('workshops');
-                                handleCalculateRoute(repairCentres[0], 'dijkstra');
+                        {/* AI Damage Segmentation & Mapping Overlay */}
+                        <div
+                          style={{
+                            background: '#ffffff',
+                            border: '1px solid #e2e8f0',
+                            borderRadius: '8px',
+                            overflow: 'hidden',
+                          }}
+                        >
+                          <div
+                            style={{
+                              padding: '8px 12px',
+                              background: '#f0fdf4',
+                              borderBottom: '1px solid #dcfce7',
+                              display: 'flex',
+                              justifyContent: 'space-between',
+                              alignItems: 'center',
+                            }}
+                          >
+                            <span style={{ fontSize: '12px', fontWeight: 700, color: '#166534' }}>
+                              AI Damage Segmentation &amp; Mapping Overlay
+                            </span>
+                            <span style={{ fontSize: '11px', fontWeight: 600, color: '#15803d' }}>
+                              YOLO Segmentation Masks
+                            </span>
+                          </div>
+                          <div
+                            style={{
+                              height: '240px',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              background: '#0f172a',
+                            }}
+                          >
+                            <img
+                              src={showOriginal ? imageUrl : (prediction.annotatedImage || imageUrl)}
+                              alt="AI annotated damage segmentation overlay"
+                              style={{ maxWidth: '100%', maxHeight: '240px', objectFit: 'contain' }}
+                            />
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Segmentation Mask Colour Legend */}
+                      <div
+                        style={{
+                          display: 'flex',
+                          flexWrap: 'wrap',
+                          gap: '14px',
+                          alignItems: 'center',
+                          marginTop: '10px',
+                          padding: '8px 12px',
+                          background: '#f8fafc',
+                          border: '1px solid #e2e8f0',
+                          borderRadius: '6px',
+                          fontSize: '12px',
+                          color: '#334155',
+                        }}
+                      >
+                        <span style={{ fontWeight: 700, color: '#0f172a' }}>Mask Legend:</span>
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                          <span style={{ width: '10px', height: '10px', borderRadius: '2px', background: 'rgb(255, 140, 0)', display: 'inline-block' }} />
+                          Dent
+                        </span>
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                          <span style={{ width: '10px', height: '10px', borderRadius: '2px', background: 'rgb(240, 80, 40)', display: 'inline-block' }} />
+                          Scratch
+                        </span>
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                          <span style={{ width: '10px', height: '10px', borderRadius: '2px', background: 'rgb(180, 40, 220)', display: 'inline-block' }} />
+                          Crack
+                        </span>
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                          <span style={{ width: '10px', height: '10px', borderRadius: '2px', background: 'rgb(120, 190, 40)', display: 'inline-block' }} />
+                          Paint Peeling
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Detected Vehicle Damages Table */}
+                    <div className="detected-damages-section" style={{ marginTop: '20px' }}>
+                      <div
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          marginBottom: '12px',
+                          flexWrap: 'wrap',
+                          gap: '6px',
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                          <h3 style={{ margin: 0, fontSize: '16px', fontWeight: 700, color: '#0f172a' }}>
+                            Detected Damages ({prediction.detections?.length || 0})
+                          </h3>
+                          {prediction.claimId && (
+                            <span
+                              style={{
+                                fontSize: '12px',
+                                fontWeight: 700,
+                                background: '#f1f5f9',
+                                color: '#0f172a',
+                                padding: '3px 8px',
+                                borderRadius: '6px',
+                                border: '1px solid #cbd5e1',
+                                fontFamily: 'monospace',
                               }}
                             >
-                              View Shortest Route (Dijkstra) →
-                            </button>
-                          </div>
+                              Report ID: {prediction.claimId}
+                            </span>
+                          )}
                         </div>
-                      </section>
-                    )}
+                        <span style={{ fontSize: '12px', color: '#64748b' }}>
+                          YOLO Segmentation Masks • Trained ANN Severity Engine
+                        </span>
+                      </div>
 
-                    {/* Detections List */}
-                    {hasDetections ? (
-                      <ul className="detection-list">
-                        {prediction.detections.map((det, index) => (
-                          <li className="detection-row" key={`${det.class}-${index}`}>
-                            <div className="detection-heading">
-                              <div>
-                                <span className="detection-class">{det.class}</span>
-                                <span className="component-tag">📍 {det.component}</span>
-                              </div>
-                              <div className="badge-group">
-                                {det.isHighConfidence ? (
-                                  <span className="precision-badge high" title="Empirical precision >= 90% verified on held-out test dataset">
-                                    🛡️ {det.empiricalPrecisionTier || '≥90% Precision Certified'}
-                                  </span>
-                                ) : (
-                                  <span className="precision-badge review" title="Preliminary pattern below 50% threshold">
-                                    ⚠️ Surveyor Review
-                                  </span>
-                                )}
-                                <span className={`severity-badge ${det.severity?.toLowerCase() || 'moderate'}`}>
-                                  {det.severity}
-                                </span>
-                              </div>
-                            </div>
+                      {hasDetections ? (
+                        <div
+                          className="damage-table-wrapper"
+                          style={{
+                            overflowX: 'auto',
+                            background: '#ffffff',
+                            border: '1px solid #e2e8f0',
+                            borderRadius: '8px',
+                          }}
+                        >
+                          <table
+                            style={{
+                              width: '100%',
+                              borderCollapse: 'collapse',
+                              textAlign: 'left',
+                              fontSize: '13.5px',
+                              minWidth: '580px',
+                            }}
+                          >
+                            <thead>
+                              <tr style={{ background: '#f8fafc', borderBottom: '1px solid #e2e8f0' }}>
+                                <th style={{ padding: '12px 16px', fontWeight: 700, color: '#334155', width: '20%' }}>Damage Type</th>
+                                <th style={{ padding: '12px 16px', fontWeight: 700, color: '#334155', width: '18%' }}>Mask Area</th>
+                                <th style={{ padding: '12px 16px', fontWeight: 700, color: '#334155', width: '15%' }}>Severity</th>
+                                <th style={{ padding: '12px 16px', fontWeight: 700, color: '#334155', width: '13%' }}>Confidence</th>
+                                <th style={{ padding: '12px 16px', fontWeight: 700, color: '#334155', width: '34%' }}>Explainable AI</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {prediction.detections.map((det, index) => {
+                                const rawClass = det.class || 'Damage';
+                                const formattedClass = rawClass.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+                                const comp = det.component;
+                                const maskPx = det.maskAreaPixels ?? det.damageAreaPixels ?? 0;
+                                const maskPct = det.maskAreaPercent;
 
-                            <div className="detection-meta-grid">
-                              <div className="meta-item">
-                                <dt>Detection Confidence</dt>
-                                <dd className="confidence-value">
-                                  <strong>{(det.confidence * 100).toFixed(1)}%</strong>
-                                  <span className="confidence-sub">{det.confidenceRating || (det.isHighConfidence ? '≥90% Precision Certified' : 'Tentative Review')}</span>
-                                </dd>
-                              </div>
-                              <div className="meta-item">
-                                <dt>Severity Assessment</dt>
-                                <dd>{det.severity || 'Moderate'}</dd>
-                              </div>
-                              <div className="meta-item">
-                                <dt>Vehicle Component</dt>
-                                <dd>{det.component || 'General Panel'}</dd>
-                              </div>
-                              <div className="meta-item">
-                                <dt>Estimated Repair</dt>
-                                <dd className="repair-val">{formatRange(det.estimatedRepairCostRange)}</dd>
-                              </div>
+                                const sev = det.annPrediction?.predictedSeverity || det.severity || 'Moderate';
+                                const sevLower = String(sev).toLowerCase();
+                                const sevColor = sevLower === 'severe' ? '#b91c1c' : sevLower === 'minor' ? '#047857' : '#b45309';
+                                const sevBg = sevLower === 'severe' ? '#fef2f2' : sevLower === 'minor' ? '#ecfdf5' : '#fffbeb';
+                                const sevBorder = sevLower === 'severe' ? '#fecaca' : sevLower === 'minor' ? '#a7f3d0' : '#fde68a';
 
-                              {det.rlRecommendation && det.rlRecommendation.success && (
-                                <div className="meta-item rl-meta-item">
-                                  <dt>RL Optimal Repair Strategy</dt>
-                                  <dd className="rl-meta-val">
-                                    <strong>{det.rlRecommendation.recommendation?.actionName}</strong>
-                                    <span className="rl-micro-badge" title={det.rlRecommendation.recommendation?.justification}>
-                                      Est: {formatINR(det.rlRecommendation.recommendation?.estimatedCost || 0)} · {det.rlRecommendation.recommendation?.estimatedDurationFormatted}
-                                    </span>
-                                  </dd>
-                                </div>
-                              )}
-                            </div>
+                                const yoloConf = typeof det.confidence === 'number' ? (det.confidence * 100).toFixed(1) + '%' : '85.0%';
 
-                            {det.uncertaintyWarning && (
-                              <div className="detection-uncertainty-alert">
-                                <span>ℹ️ {det.uncertaintyWarning}</span>
-                              </div>
-                            )}
+                                const baseExplanation = det.severityExplanation || det.componentStatusMessage || `${formattedClass} detected on ${comp || 'exterior panel'}.`;
+                                const factors = Array.isArray(det.contributingFactors) ? det.contributingFactors : [];
+                                const annConf = det.annPrediction?.severityConfidence ? (det.annPrediction.severityConfidence * 100).toFixed(1) + '%' : null;
 
-                            {det.contributingFactors && det.contributingFactors.length > 0 && (
-                              <div className="factors-box">
-                                <span className="factors-title">Contributing Factors:</span>
-                                <ul>
-                                  {det.contributingFactors.map((f, fi) => (
-                                    <li key={fi}>{f}</li>
-                                  ))}
-                                </ul>
-                              </div>
-                            )}
-                          </li>
-                        ))}
-                      </ul>
-                    ) : (
-                      <p className="no-detections">
-                        {prediction.assessmentMessage || 'No standard damage pattern detected.'}
-                      </p>
-                    )}
+                                const isExpanded = !!expandedDamageRows[index];
+                                const hasExtraDetails = factors.length > 0 || annConf || (comp && comp !== 'General Panel');
 
-                    {/* Action Buttons */}
-                    <div className="report-actions">
+                                return (
+                                  <React.Fragment key={`${det.class}-${index}`}>
+                                    <tr
+                                      style={{
+                                        borderBottom: isExpanded ? 'none' : '1px solid #f1f5f9',
+                                        background: index % 2 === 0 ? '#ffffff' : '#fafbfc',
+                                      }}
+                                    >
+                                      <td style={{ padding: '12px 16px', fontWeight: 600, color: '#0f172a' }}>
+                                        <div>{formattedClass}</div>
+                                        {comp && comp !== 'General Panel' && (
+                                          <div style={{ fontSize: '11.5px', color: '#64748b', fontWeight: 400, marginTop: '2px' }}>
+                                            {comp}
+                                          </div>
+                                        )}
+                                      </td>
+                                      <td style={{ padding: '12px 16px', color: '#0f172a', fontWeight: 600 }}>
+                                        <div>{maskPx > 0 ? `${Math.round(maskPx).toLocaleString('en-IN')} px` : '—'}</div>
+                                        {maskPct != null && maskPx > 0 && (
+                                          <div style={{ fontSize: '11.5px', color: '#64748b', fontWeight: 400, marginTop: '2px' }}>
+                                            {Number(maskPct).toFixed(2)}% of image
+                                          </div>
+                                        )}
+                                      </td>
+                                      <td style={{ padding: '12px 16px' }}>
+                                        <span
+                                          style={{
+                                            display: 'inline-block',
+                                            padding: '3px 10px',
+                                            borderRadius: '12px',
+                                            fontSize: '12px',
+                                            fontWeight: 700,
+                                            color: sevColor,
+                                            background: sevBg,
+                                            border: `1px solid ${sevBorder}`,
+                                          }}
+                                        >
+                                          {sev}
+                                        </span>
+                                      </td>
+                                      <td style={{ padding: '12px 16px', fontWeight: 700, color: '#0369a1' }}>
+                                        {yoloConf}
+                                      </td>
+                                      <td style={{ padding: '12px 16px', color: '#334155', lineHeight: 1.45 }}>
+                                        <span>{baseExplanation}</span>
+                                        {hasExtraDetails && (
+                                          <button
+                                            type="button"
+                                            onClick={() => setExpandedDamageRows((prev) => ({ ...prev, [index]: !prev[index] }))}
+                                            style={{
+                                              background: 'none',
+                                              border: 'none',
+                                              color: '#0d9488',
+                                              cursor: 'pointer',
+                                              fontSize: '11.5px',
+                                              fontWeight: 600,
+                                              marginLeft: '8px',
+                                              padding: 0,
+                                              textDecoration: 'underline',
+                                            }}
+                                          >
+                                            {isExpanded ? 'Less' : 'More'}
+                                          </button>
+                                        )}
+                                      </td>
+                                    </tr>
+                                    {isExpanded && (
+                                      <tr
+                                        style={{
+                                          background: index % 2 === 0 ? '#f8fafc' : '#f1f5f9',
+                                          borderBottom: '1px solid #e2e8f0',
+                                        }}
+                                      >
+                                        <td colSpan={5} style={{ padding: '8px 16px 12px 16px', fontSize: '12px', color: '#475569' }}>
+                                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px', alignItems: 'center' }}>
+                                            {comp && <span><strong>Component:</strong> {comp}</span>}
+                                            {annConf && <span><strong>ANN Model Confidence:</strong> {annConf}</span>}
+                                            {factors.length > 0 && (
+                                              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                                                {factors.map((factor, fIdx) => (
+                                                  <span
+                                                    key={fIdx}
+                                                    style={{
+                                                      background: '#ffffff',
+                                                      border: '1px solid #cbd5e1',
+                                                      padding: '2px 7px',
+                                                      borderRadius: '4px',
+                                                      fontSize: '11px',
+                                                      color: '#475569',
+                                                    }}
+                                                  >
+                                                    {factor}
+                                                  </span>
+                                                ))}
+                                              </div>
+                                            )}
+                                          </div>
+                                        </td>
+                                      </tr>
+                                    )}
+                                  </React.Fragment>
+                                );
+                              })}
+                            </tbody>
+                          </table>
+                        </div>
+                      ) : (
+                        <p className="no-detections">
+                          {prediction.assessmentMessage || 'No standard damage patterns detected. Manual inspection recommended.'}
+                        </p>
+                      )}
+                    </div>
+
+                    {/* Bottom of Damage Assessment Page: STRICTLY ONLY TWO BUTTONS */}
+                    <div
+                      style={{
+                        display: 'flex',
+                        gap: '12px',
+                        marginTop: '24px',
+                        paddingTop: '16px',
+                        borderTop: '1px solid #e2e8f0',
+                        flexWrap: 'wrap',
+                      }}
+                    >
                       <button
-                        className="report-button"
                         type="button"
+                        className="btn btn-secondary"
+                        style={{
+                          padding: '12px 22px',
+                          fontSize: '14px',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                          borderRadius: '8px',
+                          border: '1px solid #cbd5e1',
+                          background: '#ffffff',
+                          color: '#0f172a',
+                        }}
+                        onClick={() => { setActiveTab('workshops'); setSelectedGarageDetails(null); }}
+                      >
+                        Check Nearby Garages
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-report-download"
+                        style={{
+                          padding: '12px 24px',
+                          fontSize: '14px',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                          borderRadius: '8px',
+                          background: '#146050',
+                          color: '#ffffff',
+                          border: 'none',
+                        }}
                         onClick={handleGenerateReport}
                         disabled={reportLoading}
                       >
-                        {reportLoading ? 'Generating PDF…' : 'Download Official PDF Report'}
-                      </button>
-                      <button
-                        className="secondary-btn"
-                        type="button"
-                        onClick={() => setActiveTab('workshops')}
-                      >
-                        Find Authorised Workshops →
+                        {reportLoading ? 'Generating PDF...' : 'Generate PDF'}
                       </button>
                     </div>
                   </>
@@ -1566,166 +2852,47 @@ function App() {
           </>
         )}
 
-        {/* TAB 2: DETAILED COST BREAKDOWN */}
+        {/* TAB 2: COST ESTIMATION */}
         {activeTab === 'cost' && (
           <div className="tab-pane">
-            <div className="eyebrow"><span className="eyebrow-dot" /> REPAIR COST MODELING</div>
-            <h1>Intelligent Vehicle Repair Cost Estimation</h1>
+            <div className="eyebrow"><span className="eyebrow-dot" /> DASHBOARD • COST ESTIMATION</div>
+            <h1>Repair Cost Estimation</h1>
             <p className="intro">
-              Machine learning regression calibrated on {selectedMake} rate cards, component part costs, and regional labor rates.
+              Itemized repair cost calculated using OEM rate cards and neural cost regression.
             </p>
 
-            <div className="cost-breakdown-grid">
-              <div className="card highlight-card">
-                <h3>Total Estimated Repair Range</h3>
-                <div className="big-currency">{formatRange(prediction?.overallRepairCost?.range || [0, 0])}</div>
-                <p className="method-label">Method: {prediction?.overallRepairCost?.predictionMethod || 'Random Forest Regressor'}</p>
-                <div className="cost-bars">
-                  <div className="cost-bar-item">
-                    <span>Replacement Parts Cost</span>
-                    <strong>{formatINR(prediction?.overallRepairCost?.parts || 0)}</strong>
-                  </div>
-                  <div className="cost-bar-item">
-                    <span>Denting &amp; Mechanical Labour</span>
-                    <strong>{formatINR(prediction?.overallRepairCost?.labor || 0)}</strong>
-                  </div>
-                  <div className="cost-bar-item">
-                    <span>Paint Booth &amp; Finishing</span>
-                    <strong>{formatINR(prediction?.overallRepairCost?.paint || 0)}</strong>
-                  </div>
-                </div>
-              </div>
-
-              <div className="card">
-                <h3>Vehicle Component Pricing Baseline</h3>
-                <p className="subtext">OEM reference replacement costs for {selectedMake} {currentModelObj?.model || 'Nexon'}:</p>
-                {vehicleDetails?.partPrices ? (
-                  <div className="part-price-table-wrap">
-                    <table className="part-table">
-                      <thead>
-                        <tr>
-                          <th>Component</th>
-                          <th>OEM Part Price</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {Object.entries(vehicleDetails.partPrices).slice(0, 10).map(([part, price]) => (
-                          <tr key={part}>
-                            <td>{part.replace(/_/g, ' ').toUpperCase()}</td>
-                            <td className="table-price">{formatINR(price)}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                ) : (
-                  <p>Loading vehicle rate card…</p>
-                )}
-              </div>
+            <div style={{ maxWidth: '980px', margin: '0 auto 30px' }}>
+              {renderCostEstimationSection()}
             </div>
           </div>
         )}
 
-        {/* TAB 3: INSURANCE CLAIMS ASSISTANCE */}
+        {/* TAB 3: INSURANCE CLAIM ESTIMATION */}
         {activeTab === 'insurance' && (
           <div className="tab-pane">
-            <div className="eyebrow"><span className="eyebrow-dot" /> UNDERWRITING &amp; CLAIMS</div>
-            <h1>Insurance Claim Settlement Assistance</h1>
+            <div className="eyebrow"><span className="eyebrow-dot" /> DASHBOARD • INSURANCE CLAIM</div>
+            <h1>Insurance Claim Estimation</h1>
             <p className="intro">
-              Complies with IRDAI motor insurance underwriting schedules and depreciation rules.
+              Preliminary insurance claim payout calculated per damage component following standard IRDAI guidelines.
             </p>
 
-            <div className="insurance-grid">
-              <div className="card">
-                <h3>Policy Parameters</h3>
-                <div className="form-group">
-                  <label>Policy Coverage Type</label>
-                  <div className="radio-group">
-                    <label className="radio-card">
-                      <input
-                        type="radio"
-                        name="policyType"
-                        checked={isZeroDep}
-                        onChange={() => setIsZeroDep(true)}
-                      />
-                      <div>
-                        <strong>Zero Depreciation (Bumper-to-Bumper)</strong>
-                        <span>Nil depreciation on plastic, metal &amp; glass parts</span>
-                      </div>
-                    </label>
-                    <label className="radio-card">
-                      <input
-                        type="radio"
-                        name="policyType"
-                        checked={!isZeroDep}
-                        onChange={() => setIsZeroDep(false)}
-                      />
-                      <div>
-                        <strong>Standard Comprehensive</strong>
-                        <span>50% depreciation on plastics, age-based on metal</span>
-                      </div>
-                    </label>
-                  </div>
-                </div>
+            <div style={{ maxWidth: '980px', margin: '0 auto 30px' }}>
+              {renderInsuranceClaimEstimation()}
+            </div>
+          </div>
+        )}
 
-                <div className="form-group">
-                  <label>Compulsory Deductible / Excess</label>
-                  <input
-                    type="number"
-                    className="text-input"
-                    value={deductible}
-                    onChange={(e) => setDeductible(Number(e.target.value))}
-                  />
-                </div>
+        {/* TAB: REPAIR GUIDE (RIL Q-LEARNING) */}
+        {activeTab === 'repair-guide' && (
+          <div className="tab-pane">
+            <div className="eyebrow"><span className="eyebrow-dot" /> REINFORCEMENT LEARNING • REPAIR POLICY</div>
+            <h1>Repair Guide</h1>
+            <p className="intro">
+              Reinforcement Learning repair strategy recommendation based on detected damage type, severity, and affected vehicle component.
+            </p>
 
-                <div className="form-group">
-                  <label>Claimed Amount (Optional - for discrepancy check)</label>
-                  <input
-                    type="number"
-                    className="text-input"
-                    placeholder="e.g. 25000"
-                    value={claimedAmount}
-                    onChange={(e) => setClaimedAmount(e.target.value)}
-                  />
-                </div>
-              </div>
-
-              <div className="card highlight-card">
-                <h3>Preliminary Claim Settlement Payout</h3>
-                <div className="big-currency">{formatRange(prediction?.insuranceClaim?.estimatedClaimRange || [0, 0])}</div>
-                <p className="policy-note">{prediction?.insuranceClaim?.policyConditions || 'Preliminary underwriting calculation'}</p>
-
-                <div className="deduction-breakdown">
-                  <div className="deduction-row">
-                    <span>Gross Estimated Repair:</span>
-                    <strong>{formatRange(prediction?.overallRepairCost?.range || [0, 0])}</strong>
-                  </div>
-                  <div className="deduction-row negative">
-                    <span>Less: Compulsory Deductible:</span>
-                    <strong>- {formatINR(prediction?.insuranceClaim?.deductibleApplied || deductible)}</strong>
-                  </div>
-                  <div className="deduction-row negative">
-                    <span>Less: Parts Depreciation:</span>
-                    <strong>- {formatINR(prediction?.insuranceClaim?.partsDepreciation || 0)}</strong>
-                  </div>
-                  <div className="deduction-row negative">
-                    <span>Less: Paint Material Deduction:</span>
-                    <strong>- {formatINR(prediction?.insuranceClaim?.paintMaterialDeduction || 0)}</strong>
-                  </div>
-                </div>
-
-                <div className="verification-box">
-                  <strong>Verification Requirements:</strong>
-                  <ul>
-                    {(prediction?.insuranceClaim?.verificationItems || [
-                      'Physical surveyor inspection',
-                      'Approved workshop bill with GSTIN',
-                    ]).map((v, i) => (
-                      <li key={i}>{v}</li>
-                    ))}
-                  </ul>
-                </div>
-              </div>
+            <div style={{ maxWidth: '980px', margin: '0 auto 30px' }}>
+              {renderRepairGuideSection()}
             </div>
           </div>
         )}
@@ -1804,45 +2971,54 @@ function App() {
             {/* Search Controls */}
             <div className="search-controls-card card">
               <div className="search-controls-row">
-                <div className="control-field">
-                  <label>City / Operational Hub</label>
+                <div className="control-field location-search-field">
+                  <label htmlFor="garageLocationInput">Location (City, Area, Locality or PIN Code)</label>
                   <div className="city-input-wrap">
                     <input
+                      id="garageLocationInput"
+                      ref={manualLocationInputRef}
                       type="text"
                       className="text-input"
                       value={searchCity}
-                      placeholder="e.g. Pune, Mumbai, Delhi"
+                      placeholder="e.g. Chennai, Bandra Mumbai, Koramangala, 600001"
                       onChange={(e) => setSearchCity(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleManualLocationSearch();
+                        }
+                      }}
                     />
                     <button
                       type="button"
                       className="search-submit-btn"
-                      onClick={() => handleFetchRepairCentres(null, searchCity, daaSortMetric)}
+                      disabled={workshopsLoading || locationDetecting}
+                      onClick={() => handleManualLocationSearch()}
                     >
-                      Search
+                      {workshopsLoading && locationMode === 'manual' ? 'Searching...' : 'Search'}
+                    </button>
+                    <button
+                      type="button"
+                      className="location-btn"
+                      disabled={workshopsLoading || locationDetecting}
+                      onClick={handleUseLocation}
+                    >
+                      {locationDetecting ? 'Detecting Location...' : 'Detect My Location'}
                     </button>
                   </div>
                   <div className="quick-city-presets">
-                    <button type="button" className="city-chip" onClick={() => { setSearchCity('Pune'); handleFetchRepairCentres(null, 'Pune', daaSortMetric); }}>Pune</button>
-                    <button type="button" className="city-chip" onClick={() => { setSearchCity('Mumbai'); handleFetchRepairCentres(null, 'Mumbai', daaSortMetric); }}>Mumbai</button>
-                    <button type="button" className="city-chip" onClick={() => { setSearchCity('Delhi'); handleFetchRepairCentres(null, 'Delhi', daaSortMetric); }}>Delhi</button>
+                    <button type="button" className="city-chip" onClick={() => handleManualLocationSearch('Pune')}>Pune</button>
+                    <button type="button" className="city-chip" onClick={() => handleManualLocationSearch('Mumbai')}>Mumbai</button>
+                    <button type="button" className="city-chip" onClick={() => handleManualLocationSearch('Delhi')}>Delhi</button>
+                    <button type="button" className="city-chip" onClick={() => handleManualLocationSearch('Chennai')}>Chennai</button>
+                    <button type="button" className="city-chip" onClick={() => handleManualLocationSearch('Bengaluru')}>Bengaluru</button>
                   </div>
                 </div>
 
                 <div className="control-field">
-                  <label>Your Location</label>
-                  <button type="button" className="location-btn" onClick={handleUseLocation}>
-                    Detect Current Location
-                  </button>
-                  <span className="coord-subtext">
-                    {userCoords ? `Lat: ${userCoords.lat.toFixed(4)}, Lon: ${userCoords.lon.toFixed(4)}` : `${searchCity} Central Junction`}
-                  </span>
-                  {locationNotice && <span className="location-notice">{locationNotice}</span>}
-                </div>
-
-                <div className="control-field">
-                  <label>Search Radius</label>
+                  <label htmlFor="searchRadiusSelect">Search Radius</label>
                   <select
+                    id="searchRadiusSelect"
                     className="select-input"
                     value={searchRadius}
                     onChange={(e) => setSearchRadius(Number(e.target.value))}
@@ -1864,142 +3040,396 @@ function App() {
                   </label>
                 </div>
               </div>
+
+              <div className="location-status-bar">
+                {resolvedLocation && (
+                  <span className="coord-subtext">
+                    {locationMode === 'detected' ? 'Detected location: ' : 'Showing garages near: '}
+                    <strong>{resolvedLocation.name}</strong>
+                    {' '}({Number(resolvedLocation.lat).toFixed(4)}, {Number(resolvedLocation.lon).toFixed(4)})
+                    {resolvedLocation.radiusKm && ` • Within ${resolvedLocation.radiusKm} km`}
+                  </span>
+                )}
+                {resolvedLocation?.radiusExpanded && !locationError && (
+                  <span className="location-notice">
+                    Search radius expanded from {resolvedLocation.requestedRadiusKm} km to {resolvedLocation.radiusKm} km to find nearby garages.
+                  </span>
+                )}
+                {locationNotice && !locationError && (
+                  <span className="location-notice">{locationNotice}</span>
+                )}
+                {locationError && (
+                  <span className="location-error-notice" role="alert">{locationError}</span>
+                )}
+              </div>
             </div>
 
-            {/* WORKSHOP CARDS GRID */}
-            {workshopsLoading ? (
+            {/* WORKSHOP CARDS / GARAGE DETAILS */}
+            {(locationDetecting || workshopsLoading) ? (
               <div className="empty-state">
                 <div className="loading-indicator" />
-                <span>Locating nearby service centres and calculating rankings…</span>
+                <span>
+                  {locationDetecting
+                    ? 'Detecting your current location and resolving address…'
+                    : 'Locating nearby service centres and calculating distances…'}
+                </span>
+              </div>
+            ) : locationError && repairCentres.length === 0 ? (
+              <div className="empty-state">
+                <strong>Location lookup unsuccessful</strong>
+                <span>{locationError}</span>
+              </div>
+            ) : selectedGarageDetails ? (
+              <div className="selected-garage-details-view" style={{ marginTop: '16px' }}>
+                {/* Back to Garages Navigation */}
+                <div style={{ marginBottom: '16px' }}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={() => setSelectedGarageDetails(null)}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '6px',
+                      padding: '8px 16px',
+                      fontSize: '13px',
+                      fontWeight: 600,
+                      cursor: 'pointer',
+                      borderRadius: '6px',
+                      border: '1px solid #cbd5e1',
+                      background: '#ffffff',
+                      color: '#334155',
+                    }}
+                  >
+                    &larr; Back to Garages
+                  </button>
+                </div>
+
+                {/* Garage Information Card */}
+                <div className="card" style={{ padding: '24px', borderRadius: '10px', border: '1px solid #e2e8f0', background: '#ffffff', marginBottom: '20px' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '16px', marginBottom: '16px' }}>
+                    <div>
+                      <h2 style={{ margin: '0 0 6px 0', fontSize: '20px', fontWeight: 800, color: '#0f172a' }}>
+                        {selectedGarageDetails.name}
+                      </h2>
+                      <p style={{ margin: 0, fontSize: '14px', color: '#475569', lineHeight: 1.5 }}>
+                        {selectedGarageDetails.address}
+                      </p>
+                    </div>
+
+                    {/* Side-by-Side Directions & Call Buttons */}
+                    <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
+                      <button
+                        type="button"
+                        className="directions-primary-btn"
+                        onClick={() => openGoogleMapsDirections(selectedGarageDetails)}
+                      >
+                        Directions
+                      </button>
+                      {selectedGarageDetails.phone && selectedGarageDetails.phone !== 'Not available' && selectedGarageDetails.phone !== 'N/A' && selectedGarageDetails.phone.trim() !== '' && (
+                        <a
+                          className="directions-primary-btn garage-call-btn"
+                          href={`tel:${selectedGarageDetails.phone.split(/[;/,]/)[0].trim().replace(/\s+/g, '')}`}
+                          title={`Call ${selectedGarageDetails.name} at ${selectedGarageDetails.phone}`}
+                        >
+                          Call
+                        </a>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Garage Information Details */}
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '14px', padding: '16px', background: '#f8fafc', borderRadius: '8px', border: '1px solid #e2e8f0', marginBottom: '18px' }}>
+                    <div>
+                      <div style={{ fontSize: '11px', fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                        Rating
+                      </div>
+                      <div style={{ fontSize: '15px', fontWeight: 700, color: '#0f172a', marginTop: '2px' }}>
+                        {selectedGarageDetails.rating ? `${selectedGarageDetails.rating} / 5.0` : 'Unrated'}
+                      </div>
+                    </div>
+
+                    <div>
+                      <div style={{ fontSize: '11px', fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                        Total Customer Reviews
+                      </div>
+                      <div style={{ fontSize: '15px', fontWeight: 700, color: '#0f172a', marginTop: '2px' }}>
+                        {selectedGarageDetails.review_count || selectedGarageDetails.smaSentiment?.totalReviews || 0} reviews
+                      </div>
+                    </div>
+
+                    <div>
+                      <div style={{ fontSize: '11px', fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                        Distance &amp; Travel Time
+                      </div>
+                      <div style={{ fontSize: '15px', fontWeight: 700, color: '#0f172a', marginTop: '2px' }}>
+                        {selectedGarageDetails.distanceKm} km (~{selectedGarageDetails.estimatedTravelTime})
+                      </div>
+                    </div>
+
+                    {selectedGarageDetails.phone && selectedGarageDetails.phone !== 'Not available' && selectedGarageDetails.phone.trim() !== '' && (
+                      <div>
+                        <div style={{ fontSize: '11px', fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                          Contact Information
+                        </div>
+                        <div style={{ fontSize: '15px', fontWeight: 700, color: '#0f172a', marginTop: '2px' }}>
+                          {selectedGarageDetails.phone}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Available Services and Specialisations */}
+                  {selectedGarageDetails.services && selectedGarageDetails.services.length > 0 && (
+                    <div>
+                      <div style={{ fontSize: '12px', fontWeight: 700, color: '#334155', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: '8px' }}>
+                        Available Services &amp; Specialisations
+                      </div>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
+                        {selectedGarageDetails.services.map((service, sIdx) => (
+                          <span
+                            key={sIdx}
+                            style={{
+                              background: '#f1f5f9',
+                              color: '#334155',
+                              padding: '4px 10px',
+                              borderRadius: '6px',
+                              fontSize: '12px',
+                              fontWeight: 600,
+                              border: '1px solid #e2e8f0',
+                            }}
+                          >
+                            {service}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Customer Sentiment (SMA) Section */}
+                <div className="card" style={{ padding: '24px', borderRadius: '10px', border: '1px solid #e2e8f0', background: '#ffffff' }}>
+                  <div style={{ marginBottom: '16px' }}>
+                    <div style={{ fontSize: '11.5px', fontWeight: 700, color: '#0369a1', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                      CUSTOMER SENTIMENT (SMA)
+                    </div>
+                    <h3 style={{ margin: '4px 0 0 0', fontSize: '18px', fontWeight: 800, color: '#0f172a' }}>
+                      Customer Sentiment &amp; Review Feedback
+                    </h3>
+                  </div>
+
+                  {/* Sentiment Percentages Row */}
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: '12px', marginBottom: '16px' }}>
+                    <div style={{ background: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: '8px', padding: '12px 16px' }}>
+                      <span style={{ fontSize: '11px', fontWeight: 700, color: '#166534', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                        Positive
+                      </span>
+                      <div style={{ fontSize: '22px', fontWeight: 800, color: '#15803d', margin: '2px 0' }}>
+                        {selectedGarageDetails.smaSentiment?.hasReviewData ? `${selectedGarageDetails.smaSentiment.positivePct}%` : '0.0%'}
+                      </div>
+                      <span style={{ fontSize: '11.5px', color: '#166534' }}>
+                        {selectedGarageDetails.smaSentiment?.positiveCount || 0} reviews
+                      </span>
+                    </div>
+
+                    <div style={{ background: '#fffbeb', border: '1px solid #fde68a', borderRadius: '8px', padding: '12px 16px' }}>
+                      <span style={{ fontSize: '11px', fontWeight: 700, color: '#92400e', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                        Neutral
+                      </span>
+                      <div style={{ fontSize: '22px', fontWeight: 800, color: '#b45309', margin: '2px 0' }}>
+                        {selectedGarageDetails.smaSentiment?.hasReviewData ? `${selectedGarageDetails.smaSentiment.neutralPct}%` : '0.0%'}
+                      </div>
+                      <span style={{ fontSize: '11.5px', color: '#92400e' }}>
+                        {selectedGarageDetails.smaSentiment?.neutralCount || 0} reviews
+                      </span>
+                    </div>
+
+                    <div style={{ background: '#fef2f2', border: '1px solid #fecaca', borderRadius: '8px', padding: '12px 16px' }}>
+                      <span style={{ fontSize: '11px', fontWeight: 700, color: '#991b1b', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                        Negative
+                      </span>
+                      <div style={{ fontSize: '22px', fontWeight: 800, color: '#b91c1c', margin: '2px 0' }}>
+                        {selectedGarageDetails.smaSentiment?.hasReviewData ? `${selectedGarageDetails.smaSentiment.negativePct}%` : '0.0%'}
+                      </div>
+                      <span style={{ fontSize: '11.5px', color: '#991b1b' }}>
+                        {selectedGarageDetails.smaSentiment?.negativeCount || 0} reviews
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Short overall sentiment summary */}
+                  <div style={{ padding: '12px 16px', background: '#f8fafc', borderRadius: '8px', border: '1px solid #e2e8f0', marginBottom: '20px' }}>
+                    <span style={{ fontSize: '12px', fontWeight: 700, color: '#334155' }}>Sentiment Summary: </span>
+                    <span style={{ fontSize: '13px', color: '#475569', lineHeight: 1.5 }}>
+                      {selectedGarageDetails.smaSentiment?.hasReviewData
+                        ? (selectedGarageDetails.smaSentiment.sentimentSummary || `${selectedGarageDetails.smaSentiment.positivePct}% positive customer sentiment across ${selectedGarageDetails.smaSentiment.totalReviews} verified reviews.`)
+                        : 'Sentiment information currently unavailable. No verified customer reviews recorded yet for this facility.'}
+                    </span>
+                  </div>
+
+                  {/* Available individual customer reviews with their sentiment classifications */}
+                  <div>
+                    <div style={{ fontSize: '13px', fontWeight: 700, color: '#0f172a', marginBottom: '12px' }}>
+                      Customer Reviews ({selectedGarageDetails.smaSentiment?.recentReviews?.length || 0})
+                    </div>
+
+                    {selectedGarageDetails.smaSentiment?.recentReviews && selectedGarageDetails.smaSentiment.recentReviews.length > 0 ? (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                        {selectedGarageDetails.smaSentiment.recentReviews.map((rev, rIdx) => {
+                          const sentLower = String(rev.sentiment || '').toLowerCase();
+                          const badgeBg = sentLower === 'positive' ? '#f0fdf4' : sentLower === 'negative' ? '#fef2f2' : '#fffbeb';
+                          const badgeColor = sentLower === 'positive' ? '#15803d' : sentLower === 'negative' ? '#b91c1c' : '#b45309';
+                          const badgeBorder = sentLower === 'positive' ? '#bbf7d0' : sentLower === 'negative' ? '#fecaca' : '#fde68a';
+                          const label = sentLower.charAt(0).toUpperCase() + sentLower.slice(1);
+
+                          return (
+                            <div
+                              key={rev.id || rIdx}
+                              style={{
+                                padding: '12px 16px',
+                                borderRadius: '8px',
+                                border: '1px solid #e2e8f0',
+                                background: '#ffffff',
+                              }}
+                            >
+                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '6px' }}>
+                                <span
+                                  style={{
+                                    padding: '2px 8px',
+                                    borderRadius: '12px',
+                                    fontSize: '11px',
+                                    fontWeight: 700,
+                                    background: badgeBg,
+                                    color: badgeColor,
+                                    border: `1px solid ${badgeBorder}`,
+                                  }}
+                                >
+                                  {label}
+                                </span>
+                                <span style={{ fontSize: '11.5px', color: '#64748b' }}>
+                                  {rev.rating ? `Rating: ${rev.rating} / 5` : (rev.source || 'Verified Customer')}
+                                </span>
+                              </div>
+                              <p style={{ margin: 0, fontSize: '13px', color: '#334155', lineHeight: 1.45 }}>
+                                &ldquo;{rev.text}&rdquo;
+                              </p>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <div style={{ padding: '16px', background: '#f8fafc', borderRadius: '8px', border: '1px solid #e2e8f0', fontSize: '13px', color: '#64748b' }}>
+                        No customer reviews recorded yet for this facility.
+                      </div>
+                    )}
+                  </div>
+                </div>
               </div>
             ) : repairCentres.length > 0 ? (
               <div className="workshop-list-grid">
-                {repairCentres.map((centre, cIdx) => {
-                  const isAuth = centre.is_authorised || centre.isBrandMatch;
-                  const isSelectedForRoute = selectedGarageForRoute?.id === centre.id;
-                  const isTopRanked = centre.isTopRecommended || cIdx === 0;
+                {repairCentres.map((centre) => {
+                  const hasPhone = Boolean(
+                    centre.phone &&
+                    centre.phone !== 'Not available' &&
+                    centre.phone !== 'N/A' &&
+                    centre.phone.trim() !== ''
+                  );
+                  const primaryPhone = hasPhone ? centre.phone.split(/[;/,]/)[0].trim() : '';
+                  const reviewCount = centre.review_count || centre.smaSentiment?.totalReviews || 0;
+                  const ratingText = centre.rating ? `${Number(centre.rating).toFixed(1)} / 5.0` : 'Unrated';
 
                   return (
                     <div
-                      className={`card workshop-card ${isAuth ? 'brand-match' : ''} ${isTopRanked ? 'top-ranked-border' : ''} ${isSelectedForRoute ? 'active-route-target' : ''}`}
+                      className="card workshop-card"
                       key={centre.id}
+                      onClick={() => setSelectedGarageDetails(centre)}
+                      style={{
+                        cursor: 'pointer',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        justifyContent: 'space-between',
+                        padding: '18px 20px',
+                        borderRadius: '8px',
+                        border: '1px solid #e2e8f0',
+                        background: '#ffffff',
+                        transition: 'border-color 0.15s ease, box-shadow 0.15s ease',
+                      }}
                     >
-                      {isTopRanked && (
-                        <div className="top-ranked-banner">
-                          <span>Recommended Facility</span>
-                        </div>
-                      )}
-
-                      <div className="workshop-header">
-                        <div>
-                          <span className={`workshop-badge ${isAuth ? 'auth' : 'independent'}`}>
-                            {isAuth ? `${centre.brand || selectedMake} Authorised` : 'Multi-Brand Bodyshop'}
-                          </span>
-                          <h3 className="workshop-name">{centre.name}</h3>
-                        </div>
-                      </div>
-
-                      <p className="workshop-address">{centre.address}</p>
-
-                      <div className="workshop-distance-row">
-                        <span className="dist-chip" title="Direct straight-line distance">
-                          Direct: {centre.distanceKm} km
-                        </span>
-                        <span className="time-chip">Est. Travel: ~{centre.estimatedTravelTime}</span>
-                        <span className="rating-chip">
-                          {centre.rating ? `Rating: ${centre.rating} / 5.0 (${centre.review_count || 0} reviews)` : 'Unrated'}
-                        </span>
-                        {centre.opening_hours && centre.opening_hours !== 'Hours unavailable' && (
-                          <span className="hours-chip">{centre.opening_hours}</span>
-                        )}
-                      </div>
-
-                      {/* Customer Review Sentiment Analysis */}
-                      {centre.smaSentiment?.hasReviewData ? (
-                        <div className="garage-sentiment-box">
-                          <div className="sentiment-top-line">
-                            <span className="sentiment-label">Customer Sentiment:</span>
-                            <span className={`sentiment-status-pill ${
-                              centre.smaSentiment.positivePct >= 50 ? 'pos' :
-                              centre.smaSentiment.negativePct >= 35 ? 'neg' : 'neu'
-                            }`}>
-                              {centre.smaSentiment.overallSentiment}
-                            </span>
-                            <span className="sentiment-review-count">
-                              ({centre.smaSentiment.totalReviews} verified reviews)
-                            </span>
-                          </div>
-                          <div className="sentiment-breakdown-row">
-                            <span className="sentiment-pct pos">
-                              Positive: <strong>{centre.smaSentiment.positivePct}%</strong>
-                            </span>
-                            <span className="sentiment-pct neu">
-                              Neutral: <strong>{centre.smaSentiment.neutralPct}%</strong>
-                            </span>
-                            <span className="sentiment-pct neg">
-                              Negative: <strong>{centre.smaSentiment.negativePct}%</strong>
-                            </span>
-                          </div>
-                        </div>
-                      ) : (
-                        <div className="garage-sentiment-box unreviewed">
-                          <span className="unreviewed-text">Customer Reviews: Unrated (No verified reviews available)</span>
-                        </div>
-                      )}
-
-                      {/* Services Tags */}
-                      {centre.services && centre.services.length > 0 && (
-                        <div className="workshop-services">
-                          {centre.services.map((s, idx) => {
-                            const isMatched = (centre.matchedSpecializations || []).some(
-                              (m) => m.toLowerCase().includes(s.toLowerCase()) || s.toLowerCase().includes(m.toLowerCase())
-                            );
-                            return (
-                              <span key={idx} className={`service-tag ${isMatched ? 'matched-spec' : ''}`}>
-                                {isMatched ? '✓ ' : ''}{s}
-                              </span>
-                            );
-                          })}
-                        </div>
-                      )}
-
-                      {centre.recommendationReason && (
-                        <div className="recommendation-reason-tag">
-                          <strong>Note:</strong> {centre.recommendationReason}
-                        </div>
-                      )}
-
-                      {/* Card Actions */}
-                      <div className="workshop-actions">
-                        <button
-                          type="button"
-                          className={`route-action-btn ${isSelectedForRoute ? 'selected' : ''}`}
-                          onClick={() => {
-                            setSelectedGarageForRoute(centre);
-                            handleCalculateRoute(centre, 'dijkstra');
-                            const element = document.getElementById('route-optimization-station');
-                            if (element) element.scrollIntoView({ behavior: 'smooth' });
+                      <div>
+                        <h3
+                          className="workshop-name"
+                          style={{
+                            margin: '0 0 6px 0',
+                            fontSize: '16px',
+                            fontWeight: 700,
+                            color: '#0f172a',
                           }}
                         >
-                          {isSelectedForRoute ? 'Route Active' : 'View Route (Dijkstra)'}
-                        </button>
-                        {centre.phone && centre.phone !== 'Not available' ? (
-                          <a className="call-btn" href={`tel:${centre.phone}`}>
-                            Call
-                          </a>
-                        ) : (
-                          <button className="call-btn disabled" disabled>
-                            Call
-                          </button>
-                        )}
-                        <a
-                          className="directions-btn"
-                          href={centre.directionsUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
+                          {centre.name}
+                        </h3>
+                        <p
+                          className="workshop-address"
+                          style={{
+                            margin: '0 0 12px 0',
+                            fontSize: '13px',
+                            color: '#475569',
+                            lineHeight: 1.4,
+                          }}
+                        >
+                          {centre.address}
+                        </p>
+                        <div
+                          className="workshop-distance-row"
+                          style={{
+                            display: 'flex',
+                            flexWrap: 'wrap',
+                            gap: '10px',
+                            fontSize: '12.5px',
+                            color: '#334155',
+                            marginBottom: '10px',
+                          }}
+                        >
+                          <span style={{ fontWeight: 600 }}>
+                            Distance: {centre.distanceKm} km
+                          </span>
+                          <span style={{ color: '#64748b' }}>•</span>
+                          <span style={{ fontWeight: 600 }}>
+                            Est. Travel: ~{centre.estimatedTravelTime}
+                          </span>
+                        </div>
+                        <div
+                          style={{
+                            fontSize: '12px',
+                            color: '#475569',
+                            marginBottom: '14px',
+                            fontWeight: 500,
+                          }}
+                        >
+                          Rating: <strong style={{ color: '#0f172a' }}>{ratingText}</strong> ({reviewCount} {reviewCount === 1 ? 'review' : 'reviews'})
+                        </div>
+                      </div>
+
+                      <div className="workshop-actions" style={{ paddingTop: '8px', borderTop: '1px solid #f1f5f9' }}>
+                        <button
+                          type="button"
+                          className="directions-primary-btn"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openGoogleMapsDirections(centre);
+                          }}
                         >
                           Directions
-                        </a>
+                        </button>
+                        {hasPhone && (
+                          <a
+                            className="directions-primary-btn garage-call-btn"
+                            href={`tel:${primaryPhone.replace(/\s+/g, '')}`}
+                            title={`Call ${centre.name} at ${primaryPhone}`}
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            Call
+                          </a>
+                        )}
                       </div>
                     </div>
                   );
@@ -2007,342 +3437,45 @@ function App() {
               </div>
             ) : (
               <div className="empty-state">
-                <strong>No service centres found in this radius</strong>
-                <span>Try expanding the search radius or selecting a different city.</span>
+                <strong>
+                  No nearby garages found near {resolvedLocation?.name || activeLocationQuery} within {searchRadius} km
+                </strong>
+                <span>Try expanding the search radius or searching a different city, area, or PIN code.</span>
               </div>
             )}
 
-            {/* ROUTE OPTIMIZATION STATION */}
-            <div id="route-optimization-station" className="route-station-container card">
-              <div className="station-header">
-                <div>
-                  <span className="station-kicker">Shortest Path Routing</span>
-                  <h2>Road Route Optimization</h2>
-                  <p className="station-desc">
-                    Calculates the shortest road path to the selected service centre using Dijkstra&apos;s algorithm on the road network graph.
+            {/* Selected Route via Dijkstra */}
+            {routeResult && selectedGarageForRoute && !selectedGarageDetails && (
+              <div className="route-summary-banner card">
+                <div className="route-summary-content">
+                  <span className="route-summary-kicker">Shortest Path to {selectedGarageForRoute.name}</span>
+                  <h4>{selectedGarageForRoute.name}</h4>
+                  <div className="route-summary-stats">
+                    <span className="route-stat-item">
+                      Road Distance: <strong>{routeResult.roadDistanceKm || routeResult.totalDistanceKm} km</strong>
+                    </span>
+                    <span className="route-stat-item">
+                      Direct: <strong>{routeResult.straightLineDistanceKm || (routeResult.totalDistanceKm * 0.82).toFixed(1)} km</strong>
+                    </span>
+                    <span className="route-stat-item">
+                      Algorithm: <strong>Dijkstra&apos;s Algorithm</strong>
+                    </span>
+                  </div>
+                  <p className="route-summary-sub">
+                    Calculated over the road network graph. Google Maps handles live turn-by-turn navigation and road updates.
                   </p>
                 </div>
-              </div>
-
-              {/* Endpoints Bar */}
-              <div className="route-endpoints-bar">
-                <div className="endpoint-item">
-                  <span className="endpoint-dot origin" />
-                  <div>
-                    <span className="endpoint-lbl">STARTING POINT (ORIGIN)</span>
-                    <strong>{userCoords ? `Current GPS Location (${userCoords.lat.toFixed(4)}, ${userCoords.lon.toFixed(4)})` : `${searchCity} Central Junction`}</strong>
-                  </div>
-                </div>
-
-                <div className="route-arrow-connector">→</div>
-
-                <div className="endpoint-item">
-                  <span className="endpoint-dot destination" />
-                  <div>
-                    <span className="endpoint-lbl">DESTINATION REPAIR CENTRE</span>
-                    <strong>{selectedGarageForRoute ? selectedGarageForRoute.name : 'Select a garage above'}</strong>
-                  </div>
-                </div>
-
-                <div className="endpoint-actions">
+                <div className="route-summary-action">
                   <button
                     type="button"
-                    className="calc-route-btn"
-                    disabled={routeLoading || !selectedGarageForRoute}
-                    onClick={() => handleCalculateRoute(selectedGarageForRoute, 'dijkstra')}
+                    className="directions-primary-btn"
+                    onClick={() => openGoogleMapsDirections(selectedGarageForRoute)}
                   >
-                    {routeLoading ? 'Calculating…' : 'Calculate Shortest Route'}
+                    Open in Google Maps →
                   </button>
                 </div>
               </div>
-
-              {/* Route Summary Metrics */}
-              {routeResult && (
-                <div className="route-metrics-hud">
-                  <div className="metric-box">
-                    <span className="lbl">Total Road Distance</span>
-                    <strong className="val highlight">{routeResult.roadDistanceKm || routeResult.totalDistanceKm} km</strong>
-                    <span className="sub">via road network</span>
-                  </div>
-                  <div className="metric-box">
-                    <span className="lbl">Direct Distance</span>
-                    <strong className="val">{routeResult.straightLineDistanceKm || (routeResult.totalDistanceKm * 0.82).toFixed(1)} km</strong>
-                    <span className="sub">Haversine straight-line</span>
-                  </div>
-                  <div className="metric-box">
-                    <span className="lbl">Algorithm</span>
-                    <strong className="val small">Dijkstra&apos;s Algorithm</strong>
-                    <span className="sub">Optimal Shortest Path</span>
-                  </div>
-                  <div className="metric-box">
-                    <span className="lbl">Road Network Model</span>
-                    <strong className="val small">Topological Graph</strong>
-                    <span className="sub">Real WGS-84 Intersections</span>
-                  </div>
-                </div>
-              )}
-
-              {/* INTERACTIVE ROAD NETWORK SVG GRAPH VISUALIZER */}
-              <div className="graph-visualizer-card">
-                <div className="graph-header-bar">
-                  <div className="graph-title-row">
-                    <div>
-                      <h4>Road Network Graph ({searchCity.toUpperCase()})</h4>
-                      <p className="graph-note">
-                        Nodes represent road intersections; edges represent weighted arterial road corridors.
-                        The shortest route calculated via Dijkstra&apos;s algorithm is highlighted in green.
-                      </p>
-                    </div>
-                  </div>
-                  <div className="graph-legend">
-                    <span className="legend-item"><span className="legend-dot origin" /> Origin</span>
-                    <span className="legend-item"><span className="legend-dot garage" /> Destination Garage</span>
-                    <span className="legend-item"><span className="legend-dot intersection" /> Road Intersection</span>
-                    <span className="legend-item"><span className="legend-line route" /> Shortest Route (Dijkstra)</span>
-                    <span className="legend-item"><span className="legend-line regular" /> Arterial Road</span>
-                  </div>
-                </div>
-
-                <div className="svg-canvas-wrapper">
-                  {(() => {
-                    const nodes = daaGraphData?.nodes || [];
-                    const edges = daaGraphData?.edges || [];
-
-                    // Map GPS coordinates to SVG viewbox (800 x 440)
-                    const lats = nodes.map((n) => n.lat).filter((l) => l > 0);
-                    const lons = nodes.map((n) => n.lon).filter((l) => l > 0);
-                    const minLat = lats.length ? Math.min(...lats) - 0.01 : 18.44;
-                    const maxLat = lats.length ? Math.max(...lats) + 0.01 : 18.63;
-                    const minLon = lons.length ? Math.min(...lons) - 0.01 : 73.72;
-                    const maxLon = lons.length ? Math.max(...lons) + 0.01 : 73.96;
-
-                    const getPos = (lat, lon) => {
-                      const nx = (lon - minLon) / Math.max(0.01, maxLon - minLon);
-                      const ny = (lat - minLat) / Math.max(0.01, maxLat - minLat);
-                      return {
-                        x: Math.round(50 + nx * 700),
-                        y: Math.round(400 - ny * 350),
-                      };
-                    };
-
-                    const routePathSet = new Set(routeResult?.path || []);
-                    const routeEdgePairs = new Set();
-                    if (routeResult?.path && routeResult.path.length > 1) {
-                      for (let i = 0; i < routeResult.path.length - 1; i++) {
-                        routeEdgePairs.add(`${routeResult.path[i]}--${routeResult.path[i + 1]}`);
-                        routeEdgePairs.add(`${routeResult.path[i + 1]}--${routeResult.path[i]}`);
-                      }
-                    }
-
-                    return (
-                      <svg
-                        viewBox="0 0 800 450"
-                        className="road-network-svg"
-                        preserveAspectRatio="xMidYMid meet"
-                        xmlns="http://www.w3.org/2000/svg"
-                      >
-                        <defs>
-                          <filter id="routeGlow" x="-20%" y="-20%" width="140%" height="140%">
-                            <feGaussianBlur stdDeviation="3" result="blur" />
-                            <feComposite in="SourceGraphic" in2="blur" operator="over" />
-                          </filter>
-                          <marker
-                            id="routeArrow"
-                            viewBox="0 0 10 10"
-                            refX="5"
-                            refY="5"
-                            markerWidth="6"
-                            markerHeight="6"
-                            orient="auto-start-reverse"
-                          >
-                            <path d="M 0 0 L 10 5 L 0 10 z" fill="#10b981" />
-                          </marker>
-                        </defs>
-
-                        {/* Background Grid */}
-                        <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
-                          <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#f1f5f9" strokeWidth="1" />
-                        </pattern>
-                        <rect width="800" height="450" fill="url(#grid)" />
-
-                        {/* Regular Road Edges */}
-                        {edges.map((e, idx) => {
-                          const n1 = nodes.find((n) => n.id === e.source);
-                          const n2 = nodes.find((n) => n.id === e.target);
-                          if (!n1 || !n2) return null;
-                          const p1 = getPos(n1.lat, n1.lon);
-                          const p2 = getPos(n2.lat, n2.lon);
-                          const isRoute = routeEdgePairs.has(`${e.source}--${e.target}`);
-
-                          return (
-                            <g key={`edge-${idx}`}>
-                              <line
-                                x1={p1.x}
-                                y1={p1.y}
-                                x2={p2.x}
-                                y2={p2.y}
-                                stroke={isRoute ? '#10b981' : '#cbd5e1'}
-                                strokeWidth={isRoute ? 4 : 1.5}
-                                strokeDasharray={isRoute ? 'none' : '4 2'}
-                                filter={isRoute ? 'url(#routeGlow)' : 'none'}
-                              />
-                              <text
-                                x={(p1.x + p2.x) / 2}
-                                y={(p1.y + p2.y) / 2 - 4}
-                                fill={isRoute ? '#065f46' : '#94a3b8'}
-                                fontSize="9"
-                                fontWeight={isRoute ? '700' : '500'}
-                                textAnchor="middle"
-                              >
-                                {e.weight} km
-                              </text>
-                            </g>
-                          );
-                        })}
-
-                        {/* Dynamic User Origin & Target Garage if connected */}
-                        {routeResult?.pathSegments &&
-                          routeResult.pathSegments.map((seg, sIdx) => {
-                            if (!seg.lat || !seg.lon) return null;
-                            const prevNode = nodes.find((n) => n.id === seg.fromNode);
-                            if (!prevNode) return null;
-                            const p1 = getPos(prevNode.lat, prevNode.lon);
-                            const p2 = getPos(seg.lat, seg.lon);
-                            return (
-                              <line
-                                key={`dyn-seg-${sIdx}`}
-                                x1={p1.x}
-                                y1={p1.y}
-                                x2={p2.x}
-                                y2={p2.y}
-                                stroke="#10b981"
-                                strokeWidth="4"
-                                filter="url(#routeGlow)"
-                              />
-                            );
-                          })}
-
-                        {/* Graph Vertices */}
-                        {nodes.map((n) => {
-                          const pos = getPos(n.lat, n.lon);
-                          const isRouteNode = routePathSet.has(n.id);
-                          const isGarage = n.type === 'garage' || n.id.includes('tata') || n.id.includes('toyota') || n.id.includes('mahindra') || n.id.includes('maruti') || n.id.includes('gomechanic') || n.id.includes('bosch');
-                          const isTarget = selectedGarageForRoute?.id === n.id;
-                          const isExplored = (routeResult?.visitedNodesOrder || []).includes(n.id);
-
-                          return (
-                            <g
-                              key={n.id}
-                              className="svg-node-group"
-                              onClick={() => {
-                                if (isGarage) {
-                                  const gObj = repairCentres.find((rc) => rc.id === n.id);
-                                  if (gObj) {
-                                    setSelectedGarageForRoute(gObj);
-                                    handleCalculateRoute(gObj, routeAlgorithm);
-                                  }
-                                }
-                              }}
-                              style={{ cursor: isGarage ? 'pointer' : 'default' }}
-                            >
-                              {/* Pulse for target or route nodes */}
-                              {isTarget && (
-                                <circle cx={pos.x} cy={pos.y} r="16" fill="rgba(245, 158, 11, 0.25)" className="svg-pulse-ring" />
-                              )}
-                              {isRouteNode && !isTarget && (
-                                <circle cx={pos.x} cy={pos.y} r="12" fill="rgba(16, 185, 129, 0.25)" />
-                              )}
-
-                              {/* Main node circle */}
-                              <circle
-                                cx={pos.x}
-                                cy={pos.y}
-                                r={isTarget ? 9 : isGarage ? 7 : isRouteNode ? 6 : 5}
-                                fill={
-                                  isTarget
-                                    ? '#f59e0b'
-                                    : isGarage
-                                    ? '#d97706'
-                                    : isRouteNode
-                                    ? '#10b981'
-                                    : isExplored
-                                    ? '#6366f1'
-                                    : '#64748b'
-                                }
-                                stroke="#ffffff"
-                                strokeWidth="2"
-                              />
-
-                              {/* Node Label */}
-                              <text
-                                x={pos.x}
-                                y={pos.y + (isGarage ? 16 : 14)}
-                                fontSize={isGarage ? '10' : '8.5'}
-                                fontWeight={isTarget || isRouteNode ? '700' : '600'}
-                                fill={isTarget ? '#b45309' : isRouteNode ? '#065f46' : '#334155'}
-                                textAnchor="middle"
-                              >
-                                {n.label.split('(')[0].replace('PUNE_', '').replace('Chowk', '').replace('Junction', '').trim()}
-                              </text>
-                            </g>
-                          );
-                        })}
-
-                        {/* Origin Marker */}
-                        {(() => {
-                          const origCoord = userCoords || { lat: 18.5204, lon: 73.8567 };
-                          const origPos = getPos(origCoord.lat, origCoord.lon);
-                          return (
-                            <g className="origin-marker-group">
-                              <circle cx={origPos.x} cy={origPos.y} r="14" fill="rgba(37, 99, 235, 0.25)" className="svg-pulse-ring" />
-                              <circle cx={origPos.x} cy={origPos.y} r="8" fill="#2563eb" stroke="#ffffff" strokeWidth="2" />
-                              <text x={origPos.x} y={origPos.y - 12} fontSize="9" fontWeight="800" fill="#1e40af" textAnchor="middle">
-                                CURRENT LOCATION
-                              </text>
-                            </g>
-                          );
-                        })()}
-                      </svg>
-                    );
-                  })()}
-                </div>
-              </div>
-
-              {/* Turn-by-Turn Path Segments */}
-              {routeResult?.pathSegments && routeResult.pathSegments.length > 0 && (
-                <div className="turn-by-turn-card">
-                  <h4>Turn-by-Turn Road Route Segments ({routeResult.pathSegments.length} Segments)</h4>
-                  <div className="segments-timeline">
-                    {routeResult.pathSegments.map((seg, idx) => (
-                      <div className="segment-step" key={idx}>
-                        <div className="step-num">{idx + 1}</div>
-                        <div className="step-info">
-                          <strong>{seg.roadName}</strong>
-                          <span className="step-nodes">From: {seg.fromNode.replace('PUNE_', '')} → To: {seg.toNode.replace('PUNE_', '')}</span>
-                        </div>
-                        <div className="step-dist">
-                          <span>{seg.distanceKm} km</span>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              {/* Route & Road Network Information Note */}
-              <div className="route-disclosure-card">
-                <div className="disclosure-badge">Road Network Information</div>
-                <p>
-                  Route calculation uses Dijkstra's shortest path algorithm over the mapped road network.
-                  Distances reflect calculated road travel distances, distinguishing them from direct straight-line distance.
-                </p>
-                {routeResult?.isSimulatedRoadNetwork && (
-                  <p className="disclosure-source">
-                    Data Source: {routeResult?.routeDataSource || 'Topological road network model (calibrated with real WGS-84 intersection coordinates)'}
-                  </p>
-                )}
-              </div>
-            </div>
+            )}
           </div>
         )}
 
@@ -2354,6 +3487,43 @@ function App() {
             <p className="intro">
               Classify customer feedback and inspect verified review sentiment across authorized service facilities.
             </p>
+
+            {/* Overall Sentiment Distribution (Genuine 120-Review Dataset) */}
+            <div className="card" style={{ marginBottom: '20px' }}>
+              <div className="section-eyebrow">OVERALL SENTIMENT PERCENTAGES</div>
+              <h3 className="section-heading-h3" style={{ fontSize: '18px', marginBottom: '6px' }}>
+                Service Network Customer Sentiment Overview
+              </h3>
+              <p className="section-subtext" style={{ marginBottom: '14px' }}>
+                Overall sentiment percentages calculated across 120 genuine customer reviews evaluated by the trained NLP sentiment model.
+              </p>
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '14px' }}>
+                <div style={{ background: '#f0fdf4', border: '1px solid #bbf7d0', borderRadius: '8px', padding: '14px 18px' }}>
+                  <span style={{ fontSize: '11.5px', fontWeight: 700, color: '#166534', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                    Positive Sentiment
+                  </span>
+                  <div style={{ fontSize: '26px', fontWeight: 800, color: '#15803d', margin: '4px 0' }}>43.3%</div>
+                  <span style={{ fontSize: '12px', color: '#64748b' }}>52 positive reviews</span>
+                </div>
+
+                <div style={{ background: '#fffbeb', border: '1px solid #fde68a', borderRadius: '8px', padding: '14px 18px' }}>
+                  <span style={{ fontSize: '11.5px', fontWeight: 700, color: '#92400e', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                    Neutral Sentiment
+                  </span>
+                  <div style={{ fontSize: '26px', fontWeight: 800, color: '#b45309', margin: '4px 0' }}>29.2%</div>
+                  <span style={{ fontSize: '12px', color: '#64748b' }}>35 neutral reviews</span>
+                </div>
+
+                <div style={{ background: '#fef2f2', border: '1px solid #fecaca', borderRadius: '8px', padding: '14px 18px' }}>
+                  <span style={{ fontSize: '11.5px', fontWeight: 700, color: '#991b1b', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                    Negative Sentiment
+                  </span>
+                  <div style={{ fontSize: '26px', fontWeight: 800, color: '#dc2626', margin: '4px 0' }}>27.5%</div>
+                  <span style={{ fontSize: '12px', color: '#64748b' }}>33 negative reviews</span>
+                </div>
+              </div>
+            </div>
 
             <div className="feedback-grid">
               <div className="card">
@@ -2640,9 +3810,9 @@ function App() {
                           <td className="table-price">{formatRange(item.claimAmountRange)}</td>
                           <td>
                             {item.anomalyFlags && item.anomalyFlags.length > 0 ? (
-                              <span className="anomaly-pill">⚠ {item.anomalyFlags.length} Flag(s)</span>
+                              <span className="anomaly-pill">Notice: {item.anomalyFlags.length}</span>
                             ) : (
-                              <span className="clean-pill">Clean</span>
+                              <span className="clean-pill">Verified</span>
                             )}
                           </td>
                         </tr>
@@ -2692,20 +3862,41 @@ function App() {
                       className="btn btn-primary verify-btn"
                       disabled={blockchainLoading || !verifyReportIdInput.trim()}
                     >
-                      {blockchainLoading ? 'Verifying...' : 'Verify'}
+                      {blockchainLoading ? 'Verifying...' : 'Verify Report'}
                     </button>
                   </div>
                 </div>
 
                 <div className="verify-upload-row">
-                  <span className="verify-upload-label">Or upload report file (.json):</span>
+                  <span className="verify-upload-label">Or upload report file (.json, .pdf):</span>
                   <input
                     type="file"
-                    accept=".json"
+                    accept=".json,.pdf"
                     className="verify-file-input"
                     onChange={(e) => {
                       const file = e.target.files?.[0];
                       if (!file) return;
+
+                      if (file.name.toLowerCase().endsWith('.pdf')) {
+                        const reader = new FileReader();
+                        reader.onload = (event) => {
+                          try {
+                            const raw = event.target.result;
+                            const match = raw.match(/CLM-2026-[A-F0-9]{8}/i);
+                            if (match) {
+                              setVerifyReportIdInput(match[0]);
+                              handleVerifyClaim(match[0]);
+                            } else {
+                              setError('No registered Report ID found in uploaded PDF report.');
+                            }
+                          } catch {
+                            setError('Could not read PDF report.');
+                          }
+                        };
+                        reader.readAsText(file);
+                        return;
+                      }
+
                       const reader = new FileReader();
                       reader.onload = (event) => {
                         try {
@@ -2826,463 +4017,10 @@ function App() {
           </div>
         )}
 
-        {/* TAB 7: REINFORCEMENT LEARNING REPAIR RECOMMENDATION */}
-        {activeTab === 'rl' && (
-          <div className="tab-pane">
-            <div className="eyebrow"><span className="eyebrow-dot" /> TABULAR Q-LEARNING (SAFETY-FIRST MULTI-OBJECTIVE)</div>
-            <h1>RL-Based Intelligent Vehicle Repair Recommendation System</h1>
-            <p className="intro">
-              Reinforcement Learning agent that learns optimal, safety-first automotive repair strategies across 270 discrete damage states by balancing technical suitability, OEM structural integrity, turnaround duration, and economic cost efficiency.
-            </p>
-
-            {/* Hyperparameters & Training Stat Cards */}
-            <div className="rl-hyper-grid">
-              <div className="rl-hyper-card">
-                <span>Learning Rate (α)</span>
-                <strong>{rlStatus?.hyperparameters?.learning_rate ?? 0.10}</strong>
-                <small>Bellman TD step size</small>
-              </div>
-              <div className="rl-hyper-card">
-                <span>Discount Factor (γ)</span>
-                <strong>{rlStatus?.hyperparameters?.discount_factor ?? 0.95}</strong>
-                <small>Future reward weight</small>
-              </div>
-              <div className="rl-hyper-card">
-                <span>Exploration Floor (ε)</span>
-                <strong>{rlStatus?.hyperparameters?.min_epsilon ?? 0.01}</strong>
-                <small>Decayed from 1.0 (λ=0.995)</small>
-              </div>
-              <div className="rl-hyper-card">
-                <span>Discrete States</span>
-                <strong>270 States</strong>
-                <small>5 Types × 3 Sev × 6 Parts × 3 VCat</small>
-              </div>
-              <div className="rl-hyper-card">
-                <span>Episodes Trained</span>
-                <strong>{rlStatus?.trainingEpisodes ?? 2500}</strong>
-                <small>Simulated MDP Episodes</small>
-              </div>
-              <div className="rl-hyper-card">
-                <span>Reward Improvement</span>
-                <strong style={{ color: '#16a34a' }}>+{rlStatus?.rewardImprovement ?? '48.01'}</strong>
-                <small>-15.98 → +32.03 Converged</small>
-              </div>
-            </div>
-
-            {/* Training Progression Chart */}
-            {rlStatus?.chartData && rlStatus.chartData.rolling_avg_rewards && (
-              <div className="rl-chart-box">
-                <div className="rl-chart-header">
-                  <div>
-                    <h3>Training Reward &amp; Exploration Progression (2,500 Episodes)</h3>
-                    <p className="bc-subtitle">Empirical Q-learning convergence: Initial exploration penalties to stable positive reward equilibrium</p>
-                  </div>
-                  <div className="rl-chart-legend">
-                    <div className="rl-legend-item">
-                      <span className="rl-legend-color" style={{ background: '#7c3aed' }}></span>
-                      <span>Rolling Avg Reward (Window: 100)</span>
-                    </div>
-                    <div className="rl-legend-item">
-                      <span className="rl-legend-color" style={{ background: '#f59e0b' }}></span>
-                      <span>Epsilon Exploration Rate (ε)</span>
-                    </div>
-                  </div>
-                </div>
-
-                {/* SVG Visualizer */}
-                <div style={{ position: 'relative', width: '100%', height: '220px', background: '#f8fafc', borderRadius: '8px', padding: '10px' }}>
-                  <svg viewBox="0 0 1000 200" preserveAspectRatio="none" style={{ width: '100%', height: '100%' }}>
-                    {/* Horizontal Gridlines */}
-                    <line x1="40" y1="30" x2="980" y2="30" stroke="#e2e8f0" strokeDasharray="4" />
-                    <line x1="40" y1="85" x2="980" y2="85" stroke="#e2e8f0" strokeDasharray="4" />
-                    <line x1="40" y1="140" x2="980" y2="140" stroke="#e2e8f0" strokeDasharray="4" />
-                    <line x1="40" y1="175" x2="980" y2="175" stroke="#cbd5e1" />
-
-                    {/* Zero-Reward Baseline */}
-                    <text x="5" y="145" fontSize="11" fill="#94a3b8" fontFamily="monospace">0 R</text>
-                    <text x="5" y="90" fontSize="11" fill="#94a3b8" fontFamily="monospace">+20 R</text>
-                    <text x="5" y="35" fontSize="11" fill="#94a3b8" fontFamily="monospace">+40 R</text>
-                    <text x="5" y="180" fontSize="11" fill="#94a3b8" fontFamily="monospace">-20 R</text>
-
-                    {/* Reward Curve */}
-                    {(() => {
-                      const rewards = rlStatus.chartData.rolling_avg_rewards;
-                      const count = rewards.length;
-                      if (!count) return null;
-                      const minR = -25;
-                      const maxR = 40;
-                      const points = rewards.map((r, i) => {
-                        const x = 50 + (i / (count - 1)) * 920;
-                        const y = 180 - ((r - minR) / (maxR - minR)) * 150;
-                        return `${x},${y}`;
-                      }).join(' ');
-                      return (
-                        <polyline
-                          fill="none"
-                          stroke="#7c3aed"
-                          strokeWidth="2.5"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          points={points}
-                        />
-                      );
-                    })()}
-
-                    {/* Epsilon Decay Curve */}
-                    {(() => {
-                      const eps = rlStatus.chartData.epsilon_decay;
-                      const count = eps.length;
-                      if (!count) return null;
-                      const points = eps.map((e, i) => {
-                        const x = 50 + (i / (count - 1)) * 920;
-                        const y = 140 - e * 110;
-                        return `${x},${y}`;
-                      }).join(' ');
-                      return (
-                        <polyline
-                          fill="none"
-                          stroke="#f59e0b"
-                          strokeWidth="1.8"
-                          strokeDasharray="4"
-                          points={points}
-                        />
-                      );
-                    })()}
-                  </svg>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', padding: '0 40px', fontSize: '11px', color: '#94a3b8', fontFamily: 'monospace' }}>
-                    <span>Episode 1 (Exploration ε=1.0)</span>
-                    <span>Episode 1,250 (Transition)</span>
-                    <span>Episode 2,500 (Converged Policy ε=0.01)</span>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* Current Active Vehicle Assessment Recommendation */}
-            {prediction && prediction.rlRecommendation ? (
-              <div className="card" style={{ marginBottom: '22px' }}>
-                <div className="rl-card-header">
-                  <div>
-                    <h3 style={{ margin: 0, fontSize: '16px' }}>Active Assessment: Vehicle-Level Repair Strategy</h3>
-                    <p className="bc-subtitle">Derived from detected damage regions on {selectedMake} {prediction.vehicle?.model || 'Vehicle'}</p>
-                  </div>
-                  <div>
-                    <span className="rl-policy-tag">
-                      <span className="rl-pulse"></span> Optimal Q-Strategy
-                    </span>
-                  </div>
-                </div>
-
-                <div className="rl-recommended-box">
-                  <div className="rl-rec-primary-row">
-                    <span className="rl-rec-label">PRIMARY PRESCRIBED STRATEGY</span>
-                    <span className="rl-rec-name">{prediction.rlRecommendation.primaryStrategy}</span>
-                  </div>
-                  <p className="rl-justification">{prediction.rlRecommendation.safetyNotice}</p>
-                  <div className="rl-metrics-row">
-                    <div className="rl-metric-cell">
-                      <span>Total Estimated Cost (RL)</span>
-                      <strong>{formatINR(prediction.rlRecommendation.totalEstimatedCost || 0)}</strong>
-                    </div>
-                    <div className="rl-metric-cell">
-                      <span>Turnaround Duration</span>
-                      <strong>{prediction.rlRecommendation.estimatedTurnaroundFormatted}</strong>
-                    </div>
-                    <div className="rl-metric-cell">
-                      <span>Safety Escalation</span>
-                      <strong style={{ color: prediction.rlRecommendation.safetyEscalationRequired ? '#dc2626' : '#16a34a' }}>
-                        {prediction.rlRecommendation.safetyEscalationRequired ? 'Mandatory Laser Bench Inspection' : 'Standard Bodyshop Repair'}
-                      </strong>
-                    </div>
-                    <div className="rl-metric-cell">
-                      <span>Damage Regions Evaluated</span>
-                      <strong>{prediction.rlRecommendation.detectionsCount} region(s)</strong>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Per Detection Breakdown Table */}
-                {prediction.rlRecommendation.perDetectionRecommendations && prediction.rlRecommendation.perDetectionRecommendations.length > 0 && (
-                  <div style={{ marginTop: '16px' }}>
-                    <h4 style={{ margin: '0 0 10px 0', fontSize: '13px', color: '#475569', textTransform: 'uppercase' }}>
-                      Per-Damage Region Action Prescription
-                    </h4>
-                    <table className="part-table">
-                      <thead>
-                        <tr>
-                          <th>Damage Region</th>
-                          <th>Prescribed Strategy</th>
-                          <th>Category</th>
-                          <th>Estimated Cost</th>
-                          <th>Duration</th>
-                          <th>Q-Value</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {prediction.rlRecommendation.perDetectionRecommendations.map((recItem, idx) => {
-                          if (!recItem.success) return null;
-                          const r = recItem.recommendation;
-                          const st = recItem.state;
-                          return (
-                            <tr key={idx}>
-                              <td>
-                                <strong>{st.damageType.toUpperCase()}</strong> on {st.part}
-                                <div><small style={{ color: '#64748b' }}>Severity: {st.severity}</small></div>
-                              </td>
-                              <td><strong style={{ color: '#6d28d9' }}>{r.actionName}</strong></td>
-                              <td><span className="service-tag">{r.category}</span></td>
-                              <td className="table-price">{formatINR(r.estimatedCost)}</td>
-                              <td>{r.estimatedDurationFormatted}</td>
-                              <td><code style={{ background: '#f5f3ff', padding: '2px 6px', borderRadius: '4px', color: '#6d28d9' }}>{r.qValue}</code></td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </div>
-            ) : (
-              <div className="card" style={{ marginBottom: '22px', textAlign: 'center', padding: '24px' }}>
-                <p style={{ margin: 0, color: '#64748b' }}>
-                  No active damage photo currently loaded in memory. Upload an image in the <strong>Damage Inspection</strong> tab to generate instant vehicle-specific RL recommendations, or test the interactive sandbox below.
-                </p>
-              </div>
-            )}
-
-            {/* Interactive Scenario Sandbox (Viva Academic Demonstration) */}
-            <div className="card" style={{ marginBottom: '22px' }}>
-              <div className="rl-card-header">
-                <div>
-                  <h3 style={{ margin: 0, fontSize: '16px' }}>Interactive Damage Scenario Sandbox (Viva Demonstration)</h3>
-                  <p className="bc-subtitle">Simulate arbitrary damage states to test policy behavior, safety constraints, and Q-value action selection</p>
-                </div>
-                <div>
-                  <span className="service-tag">Live Policy Explorer</span>
-                </div>
-              </div>
-
-              <div className="rl-sandbox-form">
-                <div className="rl-form-group">
-                  <label>Damage Type</label>
-                  <select
-                    className="rl-select"
-                    value={rlSandboxState.damageType}
-                    onChange={(e) => setRlSandboxState({ ...rlSandboxState, damageType: e.target.value })}
-                  >
-                    <option value="dent">Dent (Surface / Cold Metal)</option>
-                    <option value="scratch">Scratch (Clearcoat / Basecoat)</option>
-                    <option value="crack">Crack / Tear (Plastic or Metal)</option>
-                    <option value="glass_breakage">Glass Shatter / Puncture</option>
-                  </select>
-                </div>
-
-                <div className="rl-form-group">
-                  <label>Damage Severity</label>
-                  <select
-                    className="rl-select"
-                    value={rlSandboxState.severity}
-                    onChange={(e) => setRlSandboxState({ ...rlSandboxState, severity: e.target.value })}
-                  >
-                    <option value="minor">Minor (Low deformation)</option>
-                    <option value="moderate">Moderate (Standard collision)</option>
-                    <option value="severe">Severe (Heavy structural impact)</option>
-                  </select>
-                </div>
-
-                <div className="rl-form-group">
-                  <label>Damaged Vehicle Part</label>
-                  <select
-                    className="rl-select"
-                    value={rlSandboxState.part}
-                    onChange={(e) => setRlSandboxState({ ...rlSandboxState, part: e.target.value })}
-                  >
-                    <option value="door">Door Panel (Sheet Metal)</option>
-                    <option value="bumper">Bumper (Thermoplastic)</option>
-                    <option value="hood">Bonnet / Hood (Sheet Metal)</option>
-                    <option value="fender">Fender / Quarter Panel</option>
-                    <option value="structural">Pillar / Frame / Crumple Zone (Structural)</option>
-                  </select>
-                </div>
-
-                <div className="rl-form-group">
-                  <label>Vehicle Segment</label>
-                  <select
-                    className="rl-select"
-                    value={rlSandboxState.vehicleCategory}
-                    onChange={(e) => setRlSandboxState({ ...rlSandboxState, vehicleCategory: e.target.value })}
-                  >
-                    <option value="hatchback">Hatchback (Tier 1.0x)</option>
-                    <option value="sedan">Sedan (Tier 1.2x)</option>
-                    <option value="suv">SUV / Crossover (Tier 1.45x)</option>
-                  </select>
-                </div>
-              </div>
-
-              <div style={{ marginBottom: '16px' }}>
-                <button
-                  type="button"
-                  className="rl-btn primary"
-                  disabled={rlSandboxLoading}
-                  onClick={handleQueryRlSandbox}
-                >
-                  {rlSandboxLoading ? 'Evaluating Policy...' : '⚡ Query RL Agent Policy'}
-                </button>
-              </div>
-
-              {/* Sandbox Evaluation Output */}
-              {rlSandboxResult && rlSandboxResult.success && (
-                <div style={{ marginTop: '16px' }}>
-                  <div className="rl-recommended-box">
-                    <div className="rl-rec-primary-row">
-                      <span className="rl-rec-label">OPTIMAL ACTION SELECTED (argmax Q)</span>
-                      <span className="rl-rec-name">{rlSandboxResult.recommendation.actionName}</span>
-                    </div>
-                    <p className="rl-justification">{rlSandboxResult.recommendation.justification}</p>
-
-                    <div className="rl-metrics-row">
-                      <div className="rl-metric-cell">
-                        <span>Estimated Cost</span>
-                        <strong>{formatINR(rlSandboxResult.recommendation.estimatedCost)}</strong>
-                      </div>
-                      <div className="rl-metric-cell">
-                        <span>Turnaround Duration</span>
-                        <strong>{rlSandboxResult.recommendation.estimatedDurationFormatted}</strong>
-                      </div>
-                      <div className="rl-metric-cell">
-                        <span>Safety Profile</span>
-                        <strong>{rlSandboxResult.recommendation.safetyLevel}</strong>
-                      </div>
-                      <div className="rl-metric-cell">
-                        <span>Q-Value</span>
-                        <strong style={{ color: '#7c3aed' }}>{rlSandboxResult.recommendation.qValue}</strong>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Q-Values Meter & Comparison */}
-                  {rlSandboxResult.qValues && (
-                    <div style={{ marginTop: '14px', background: '#ffffff', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '14px' }}>
-                      <h4 style={{ margin: '0 0 10px 0', fontSize: '13px', color: '#475569' }}>
-                        Action Space Q-Value Spectrum for State: <code>{rlSandboxResult.state.stateKey}</code>
-                      </h4>
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                        {Object.entries(rlSandboxResult.qValues).map(([actName, qVal]) => {
-                          const isBest = actName === rlSandboxResult.recommendation.actionName;
-                          const isEligible = rlSandboxResult.eligibleActions.includes(actName);
-                          return (
-                            <div key={actName} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '12.5px', padding: '4px 0' }}>
-                              <span style={{ width: '280px', fontWeight: isBest ? '700' : '500', color: isBest ? '#6d28d9' : (isEligible ? '#1e293b' : '#94a3b8') }}>
-                                {isBest && '★ '}
-                                {actName}
-                                {!isEligible && ' (Ineligible / Unsafe)'}
-                              </span>
-                              <div style={{ flex: 1, margin: '0 16px', background: '#f1f5f9', height: '8px', borderRadius: '4px', overflow: 'hidden' }}>
-                                <div
-                                  style={{
-                                    width: `${Math.max(5, Math.min(100, ((qVal + 10) / 45) * 100))}%`,
-                                    height: '100%',
-                                    background: isBest ? '#7c3aed' : (isEligible ? '#93c5fd' : '#cbd5e1'),
-                                    borderRadius: '4px',
-                                  }}
-                                />
-                              </div>
-                              <span style={{ width: '60px', textAlign: 'right', fontFamily: 'monospace', fontWeight: isBest ? '700' : '400', color: isBest ? '#6d28d9' : '#64748b' }}>
-                                {qVal}
-                              </span>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Alternative Eligible Actions */}
-                  {rlSandboxResult.alternatives && rlSandboxResult.alternatives.length > 0 && (
-                    <div style={{ marginTop: '14px' }}>
-                      <h4 style={{ margin: '0 0 8px 0', fontSize: '13px', color: '#475569' }}>
-                        Alternative Eligible Strategies Considered by Agent
-                      </h4>
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                        {rlSandboxResult.alternatives.map((alt) => (
-                          <div key={alt.actionId} style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '6px', padding: '10px 14px', fontSize: '12px' }}>
-                            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '3px' }}>
-                              <strong>{alt.name}</strong>
-                              <span>Cost: <strong>{formatINR(alt.estimatedCost)}</strong> · Duration: ~{alt.estimatedDurationHours}h · Q: <code>{alt.qValue}</code></span>
-                            </div>
-                            <span style={{ color: '#64748b' }}>{alt.description}</span>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-
-            {/* Academic Viva Reference Guide */}
-            <div className="card">
-              <h3>Academic Viva Demonstration: Core Reinforcement Learning Concepts</h3>
-              <p className="bc-subtitle">Standard terminology and mathematical formulations implemented in this application</p>
-
-              <div className="rl-concept-grid">
-                <div className="rl-concept-card">
-                  <h4>🧠 1. Agent</h4>
-                  <p>
-                    The computational decision-maker (<code>QLearningAgent</code>). It observes the vehicle damage state and learns through trial-and-error which repair strategy maximizes the cumulative multi-objective reward.
-                  </p>
-                </div>
-
-                <div className="rl-concept-card">
-                  <h4>🏢 2. Environment</h4>
-                  <p>
-                    The simulated automotive bodyshop (<code>VehicleRepairEnvironment</code>). Implements repair cost physics, turnaround hours, and outcome quality metrics derived from OEM Indian rate cards.
-                  </p>
-                </div>
-
-                <div className="rl-concept-card">
-                  <h4>🌐 3. State Space (s)</h4>
-                  <p>
-                    Discrete 4-tuple: <code>(Damage Type, Severity, Part, Vehicle Category)</code>. Total states = <code>5 × 3 × 6 × 3 = 270</code> states, encoded as discrete indices <code>[0, 269]</code>.
-                  </p>
-                </div>
-
-                <div className="rl-concept-card">
-                  <h4>⚡ 4. Action Space (a)</h4>
-                  <p>
-                    5 canonical actions: Paintless Dent Repair (PDR), Panel Repair, Scratch Removal &amp; Repaint, Panel Replacement, and Professional Inspection. Strictly filtered by safety eligibility rules.
-                  </p>
-                </div>
-
-                <div className="rl-concept-card">
-                  <h4>🎯 5. Multi-Objective Reward (r)</h4>
-                  <p>
-                    Prioritizes safety and technical suitability over cost:
-                    <br />
-                    <code>R = 1.5·Safety + 1.2·Suitability + 0.8·Quality + 0.4·Cost + 0.3·Time</code>.
-                    Unsafe under-repair incurs a heavy penalty of <code>-65.0</code>.
-                  </p>
-                </div>
-
-                <div className="rl-concept-card">
-                  <h4>📊 6. Bellman Q-Update</h4>
-                  <p>
-                    Temporal-difference update:
-                    <br />
-                    <code>Q(s, a) ← Q(s, a) + α [r + γ max_a' Q(s', a') - Q(s, a)]</code>
-                    with learning rate <code>α = 0.10</code> and discount factor <code>γ = 0.95</code>.
-                  </p>
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
 
         {/* Global Footer */}
         <footer className="footer">
-          AutoSure Enterprise AI • Vehicle Damage Assessment, ML Cost Prediction &amp; Underwriting Platform
-          <span>•</span>
-          IRDAI Compliant Guidelines &amp; OpenStreetMap Data
+          AI Car Damage Assessment • Automated Vehicle Damage Inspection &amp; Report Verification
         </footer>
       </main>
 

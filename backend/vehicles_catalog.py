@@ -646,11 +646,30 @@ for _k, (_gen, _yrs) in MODEL_GENERATIONS.items():
 
 
 def get_vehicle_info(model_key: Optional[str]) -> Optional[VehicleModelInfo]:
-    """Retrieve catalog data for a specific vehicle model."""
+    """Retrieve catalog data for a specific vehicle model with robust alias resolution."""
     if not model_key:
         return None
     normalized_key = model_key.strip().lower().replace(" ", "_").replace("-", "_")
-    return VEHICLE_CATALOG.get(normalized_key)
+    
+    # 1. Direct key match
+    if normalized_key in VEHICLE_CATALOG:
+        return VEHICLE_CATALOG[normalized_key]
+    
+    # 2. Match by exact model name or end-of-key suffix (e.g. 'nexon' -> 'tata_nexon')
+    for k, v in VEHICLE_CATALOG.items():
+        v_model_norm = v.model.strip().lower().replace(" ", "_").replace("-", "_")
+        if normalized_key == v_model_norm or k.endswith(f"_{normalized_key}"):
+            return v
+    
+    # 3. Match by make + model substring
+    for k, v in VEHICLE_CATALOG.items():
+        full_name = f"{v.make} {v.model}".strip().lower().replace(" ", "_").replace("-", "_")
+        if normalized_key in full_name or full_name in normalized_key:
+            return v
+        if normalized_key in k or k in normalized_key:
+            return v
+
+    return None
 
 
 def list_supported_vehicles() -> List[Dict[str, Any]]:

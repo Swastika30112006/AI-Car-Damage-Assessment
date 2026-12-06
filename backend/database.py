@@ -84,11 +84,12 @@ def save_assessment(
     report_hash: Optional[str] = None,
     blockchain_tx_hash: Optional[str] = None,
     blockchain_status: Optional[str] = None,
+    created_at: Optional[str] = None,
 ) -> str:
     init_db()
     conn = get_db_connection()
     assessment_id = str(uuid.uuid4())
-    now_iso = datetime.utcnow().isoformat() + "Z"
+    now_iso = created_at or (datetime.utcnow().isoformat() + "Z")
 
     cost_min = repair_cost_range[0] if repair_cost_range and len(repair_cost_range) == 2 else 0
     cost_max = repair_cost_range[1] if repair_cost_range and len(repair_cost_range) == 2 else 0

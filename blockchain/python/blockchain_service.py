@@ -71,7 +71,7 @@ class BlockchainService:
 
     def check_connection(self) -> Dict[str, Any]:
         """Verifies connectivity to Ethereum JSON-RPC node and contract deployment status."""
-        ok, res = self._rpc_call("eth_blockNumber", [])
+        ok, res = self._rpc_call("eth_blockNumber", [], timeout=0.6)
         if not ok:
             return {
                 "connected": False,
@@ -214,7 +214,7 @@ class BlockchainService:
         Calls getClaim(string) on-chain to retrieve registered hash and audit metadata.
         """
         if not eth_abi:
-            return {"exists": False, "error": "eth_abi library missing", "code": "DEPENDENCY_ERROR"}
+            return {"exists": False, "error": "eth_abi library missing", "code": "CONNECTION_ERROR"}
 
         conn = self.check_connection()
         if not conn.get("connected"):
@@ -252,7 +252,7 @@ class BlockchainService:
         Returns verification outcome: VERIFIED_MATCH, TAMPER_DETECTED, or CLAIM_NOT_FOUND.
         """
         record = self.get_claim(claim_id)
-        if record.get("code") == "CONNECTION_ERROR":
+        if record.get("code") in ["CONNECTION_ERROR", "DEPENDENCY_ERROR", "RPC_ERROR"]:
             return {
                 "is_valid": False,
                 "status": "CONNECTION_ERROR",
