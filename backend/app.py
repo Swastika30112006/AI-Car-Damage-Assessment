@@ -100,7 +100,20 @@ def find_model_path() -> Path:
 
 
 MAX_IMAGE_BYTES = 12 * 1024 * 1024
+MAX_INFERENCE_LONG_EDGE = 720
 REFERENCE_LONG_EDGE = 640
+
+
+def _cap_image_for_inference(image: np.ndarray, max_long_edge: int = MAX_INFERENCE_LONG_EDGE) -> np.ndarray:
+    """Downscales oversized images while preserving aspect ratio to prevent OOM during pixel refinement."""
+    h, w = image.shape[:2]
+    long_edge = max(h, w)
+    if long_edge <= max_long_edge:
+        return image
+    scale = float(max_long_edge) / float(long_edge)
+    new_w = max(1, int(round(w * scale)))
+    new_h = max(1, int(round(h * scale)))
+    return cv2.resize(image, (new_w, new_h), interpolation=cv2.INTER_AREA)
 COLOR_PALETTE = {
     "dent": (0, 140, 255),           # Orange
     "scratch": (40, 80, 240),        # Crimson / Red-Blue
@@ -486,9 +499,11 @@ async def predict_damage(
     if image is None:
         raise HTTPException(status_code=400, detail="The file could not be parsed as an image.")
 
-    img_h, img_w = image.shape[:2]
-    if img_h * img_w > 40_000_000:
+    raw_h, raw_w = image.shape[:2]
+    if raw_h * raw_w > 40_000_000:
         raise HTTPException(status_code=413, detail="Image dimensions too large to process.")
+    image = _cap_image_for_inference(image)
+    img_h, img_w = image.shape[:2]
 
     # 1. Quality & Blur Assessment
     quality = ImageQualityChecker.assess_quality(image)
@@ -946,6 +961,7 @@ async def predict_multi_damage(
         if img_np is None:
             continue
 
+        img_np = _cap_image_for_inference(img_np)
         h, w = img_np.shape[:2]
         cur_view = view_names[i]
         processed_images += 1

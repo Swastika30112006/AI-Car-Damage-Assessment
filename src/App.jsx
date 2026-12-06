@@ -11,6 +11,65 @@ const API_BASE_URL = (
   (isLocalDevHost ? '' : PRODUCTION_API_URL)
 ).replace(/\/+$/, '');
 const apiUrl = (path) => `${API_BASE_URL}${path}`;
+const BACKEND_LABEL = API_BASE_URL || 'http://127.0.0.1:8000';
+
+const fetchWithTimeout = async (url, options = {}, timeoutMs = 110000) => {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+};
+
+const checkBackendHealth = async (timeoutMs = 15000) => {
+  try {
+    const res = await fetchWithTimeout(apiUrl('/api/health'), { method: 'GET' }, timeoutMs);
+    const data = await res.json().catch(() => null);
+    return { ok: res.ok && data?.status === 'ok', status: res.status, data };
+  } catch {
+    return { ok: false, status: 0, data: null };
+  }
+};
+
+const prepareUploadImage = async (file, maxLongEdge = 720) => {
+  if (!file || typeof document === 'undefined') return file;
+  try {
+    const objectUrl = URL.createObjectURL(file);
+    try {
+      const img = await new Promise((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = reject;
+        el.src = objectUrl;
+      });
+      const width = img.naturalWidth || img.width;
+      const height = img.naturalHeight || img.height;
+      const longEdge = Math.max(width, height);
+      if (!longEdge || longEdge <= maxLongEdge) {
+        return file;
+      }
+      const scale = maxLongEdge / longEdge;
+      const targetW = Math.max(1, Math.round(width * scale));
+      const targetH = Math.max(1, Math.round(height * scale));
+      const canvas = document.createElement('canvas');
+      canvas.width = targetW;
+      canvas.height = targetH;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return file;
+      ctx.drawImage(img, 0, 0, targetW, targetH);
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.9));
+      if (!blob) return file;
+      const baseName = (file.name || 'damage_photo').replace(/\.[^.]+$/, '');
+      return new File([blob], `${baseName}.jpg`, { type: 'image/jpeg' });
+    } finally {
+      URL.revokeObjectURL(objectUrl);
+    }
+  } catch {
+    return file;
+  }
+};
 
 const formatINR = (amount) =>
   new Intl.NumberFormat('en-IN', {
@@ -425,8 +484,9 @@ function App() {
   const inputRef = useRef(null);
   const requestId = useRef(0);
 
-  // Load supported vehicles and blockchain status on initial mount
+  // Load supported vehicles, wake backend, and check status on initial mount
   useEffect(() => {
+    void checkBackendHealth(45000);
     fetch(apiUrl('/api/vehicles'))
       .then((res) => res.json())
       .then((data) => {
@@ -955,8 +1015,9 @@ function App() {
     setError('');
     setLoading(true);
 
+    const uploadFile = await prepareUploadImage(file);
     const formData = new FormData();
-    formData.append('file', file);
+    formData.append('file', uploadFile);
 
     const effectivelyUnknown = isUnknownMode || (vehicleConfirmationStatus === 'unknown' && isConfirmedOverride === null);
     const effectivelyConfirmed = isConfirmedOverride !== null
@@ -982,17 +1043,50 @@ function App() {
     formData.append('deductible', String(deductible));
     if (claimedAmount) formData.append('claimed_amount', String(claimedAmount));
 
+    const runPredictRequest = () =>
+      fetchWithTimeout(
+        apiUrl('/api/predict'),
+        {
+          method: 'POST',
+          body: formData,
+        },
+        120000
+      );
+
     try {
-      const response = await fetch(apiUrl('/api/predict'), {
-        method: 'POST',
-        body: formData,
-      });
-      const data = await response.json().catch(() => ({}));
+      let response;
+      try {
+        response = await runPredictRequest();
+      } catch (firstErr) {
+        // Retry once after confirming backend health in case Render was finishing cold start
+        const health = await checkBackendHealth(35000);
+        if (health.ok) {
+          response = await runPredictRequest();
+        } else {
+          throw firstErr;
+        }
+      }
+
+      if ((response.status === 502 || response.status === 503 || response.status === 504)) {
+        const health = await checkBackendHealth(25000);
+        if (health.ok) {
+          response = await runPredictRequest();
+        }
+      }
+
+      const data = await response.json().catch(() => null);
       if (!response.ok) {
         if (response.status === 502 || response.status === 504 || response.status === 503) {
-          throw new Error(`Backend server is offline or unreachable (${API_BASE_URL || 'http://127.0.0.1:8000'}). Please start the backend server.`);
+          const health = await checkBackendHealth(8000);
+          if (health.ok) {
+            throw new Error(`The backend (${BACKEND_LABEL}) returned HTTP ${response.status} while processing this photo. Please try a smaller photo or retry shortly.`);
+          }
+          throw new Error(`Backend server is temporarily unavailable or waking up (${BACKEND_LABEL}, HTTP ${response.status}). Please retry in a few seconds.`);
         }
-        throw new Error(data.detail || 'The photo could not be analyzed. Please check that the backend server is running.');
+        throw new Error(data?.detail || `Image analysis failed (HTTP ${response.status}). Please try another photo.`);
+      }
+      if (!data || typeof data !== 'object') {
+        throw new Error('Received an invalid response format from the assessment backend.');
       }
       if (thisRequest === requestId.current) {
         setPrediction(data);
@@ -1014,10 +1108,17 @@ function App() {
     } catch (requestError) {
       if (thisRequest === requestId.current) {
         const msg = requestError?.message || '';
-        if (msg.includes('Failed to fetch') || msg.includes('NetworkError')) {
-          setError(`Cannot connect to the assessment backend (${API_BASE_URL || 'http://127.0.0.1:8000'}). Please make sure the Python backend is running.`);
+        if (requestError?.name === 'AbortError') {
+          setError(`Analysis request timed out waiting for ${BACKEND_LABEL}. If the server was waking up from sleep, please retry.`);
+        } else if (msg.includes('Failed to fetch') || msg.includes('NetworkError')) {
+          const health = await checkBackendHealth(8000);
+          if (health.ok) {
+            setError(`Connected to ${BACKEND_LABEL}, but the image upload failed during server processing (possible timeout or memory limit). Please try again.`);
+          } else {
+            setError(`Cannot connect to the assessment backend (${BACKEND_LABEL}). Please make sure the backend server is running and reachable.`);
+          }
         } else {
-          setError(msg || 'Could not connect to the assessment backend.');
+          setError(msg || 'Image analysis failed unexpectedly.');
         }
       }
     } finally {
@@ -1079,10 +1180,11 @@ function App() {
 
     const formData = new FormData();
     const viewsList = [];
-    activeEntries.forEach(([key, f]) => {
-      formData.append('files', f);
+    for (const [key, f] of activeEntries) {
+      const prepared = await prepareUploadImage(f);
+      formData.append('files', prepared);
       viewsList.push(key === 'front' ? 'Front' : key === 'rear' ? 'Rear' : key === 'left' ? 'Left Side' : 'Right Side');
-    });
+    }
     formData.append('views', JSON.stringify(viewsList));
     formData.append('vehicle_model', selectedModelKey);
     formData.append('vehicle_confirmed', String(vehicleConfirmationStatus === 'confirmed'));
@@ -1093,13 +1195,20 @@ function App() {
     if (claimedAmount) formData.append('claimed_amount', String(claimedAmount));
 
     try {
-      const res = await fetch(apiUrl('/api/predict-multi'), {
-        method: 'POST',
-        body: formData,
-      });
-      const data = await res.json();
+      const res = await fetchWithTimeout(
+        apiUrl('/api/predict-multi'),
+        {
+          method: 'POST',
+          body: formData,
+        },
+        120000
+      );
+      const data = await res.json().catch(() => null);
       if (!res.ok) {
-        throw new Error(data.detail || 'Multi-angle assessment failed.');
+        throw new Error(data?.detail || `Multi-angle assessment failed (HTTP ${res.status}).`);
+      }
+      if (!data || typeof data !== 'object') {
+        throw new Error('Invalid response received from multi-angle assessment endpoint.');
       }
       setPrediction(data);
       setShowUploadPanel(false);
@@ -1110,7 +1219,19 @@ function App() {
       setCostSummary(summary);
       loadRecentHistory();
     } catch (err) {
-      setError(err.message || 'Error processing multiple angle photos.');
+      const msg = err?.message || '';
+      if (err?.name === 'AbortError') {
+        setError(`Multi-angle assessment timed out waiting for ${BACKEND_LABEL}. Please retry.`);
+      } else if (msg.includes('Failed to fetch') || msg.includes('NetworkError')) {
+        const health = await checkBackendHealth(8000);
+        if (health.ok) {
+          setError(`Connected to ${BACKEND_LABEL}, but multi-angle processing failed (possible timeout or memory limit). Please try fewer or smaller photos.`);
+        } else {
+          setError(`Cannot connect to the assessment backend (${BACKEND_LABEL}). Please make sure the backend server is running and reachable.`);
+        }
+      } else {
+        setError(msg || 'Error processing multiple angle photos.');
+      }
     } finally {
       setLoading(false);
     }
