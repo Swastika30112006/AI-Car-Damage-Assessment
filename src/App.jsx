@@ -2,7 +2,14 @@ import React, { useEffect, useRef, useState } from 'react';
 import { downloadAssessmentReport } from './report.js';
 
 const MAX_FILE_SIZE = 12 * 1024 * 1024;
-const API_BASE_URL = (import.meta.env.VITE_API_URL || '').replace(/\/+$/, '');
+const PRODUCTION_API_URL = 'https://ai-car-damage-assessment-dyc9.onrender.com';
+const isLocalDevHost =
+  typeof window !== 'undefined' &&
+  (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
+const API_BASE_URL = (
+  import.meta.env.VITE_API_URL ||
+  (isLocalDevHost ? '' : PRODUCTION_API_URL)
+).replace(/\/+$/, '');
 const apiUrl = (path) => `${API_BASE_URL}${path}`;
 
 const formatINR = (amount) =>

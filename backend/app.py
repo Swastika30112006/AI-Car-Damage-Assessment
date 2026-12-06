@@ -166,12 +166,19 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+_default_cors_origins = [
+    "https://ai-car-damage-assessment.vercel.app",
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+]
 _raw_cors_origins = os.getenv("CORS_ORIGINS", "*").strip()
-_cors_origins = (
-    [origin.strip() for origin in _raw_cors_origins.split(",") if origin.strip()]
-    if _raw_cors_origins != "*"
-    else ["*"]
-)
+if _raw_cors_origins == "*":
+    _cors_origins = ["*"]
+else:
+    _cors_origins = list(dict.fromkeys(
+        [origin.strip().rstrip("/") for origin in _raw_cors_origins.split(",") if origin.strip()]
+        + _default_cors_origins
+    ))
 
 app.add_middleware(
     CORSMiddleware,
