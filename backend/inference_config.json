@@ -1,5 +1,5 @@
 {
-  "model_checkpoint": "backend/runs/segment/runs/yolo26n_seg_10epoch_finetune/weights/best.pt",
+  "model_checkpoint": "backend/runs/segment/runs/yolo26n_seg_32epoch_calibrated/weights/best.pt",
   "base_architecture": "YOLO26n-seg (Ultralytics)",
   "operating_thresholds": {
     "high_confidence_certified_precision": {

@@ -4,6 +4,7 @@ Repair Cost Prediction, Insurance Assistance, and Repair Centre Recommendation S
 """
 
 import base64
+import json
 import logging
 import os
 import threading
@@ -87,6 +88,8 @@ except Exception as import_err:
     logger.warning("Ultralytics loading disabled: %s", import_err)
 
 CANDIDATE_MODEL_PATHS = [
+    Path(__file__).resolve().parent / "runs" / "segment" / "runs" / "yolo26n_seg_32epoch_calibrated" / "weights" / "best.pt",
+    Path(__file__).resolve().parent / "runs" / "segment" / "runs" / "yolo26n_seg_22epoch_improved" / "weights" / "best.pt",
     Path(__file__).resolve().parent / "runs" / "segment" / "runs" / "yolo26n_seg_10epoch_finetune" / "weights" / "best.pt",
     Path(__file__).resolve().parent / "runs" / "car_damage_yolo26n_seg_test" / "weights" / "best.pt",
     Path(__file__).resolve().parent / "yolo26n-seg.pt",

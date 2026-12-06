@@ -732,11 +732,14 @@ function App() {
       }
 
       if (Array.isArray(data.repairCentres)) {
-        setRepairCentres(data.repairCentres);
+        const orderedCentres = sortMetric === 'distance'
+          ? [...data.repairCentres].sort((a, b) => (a.distanceKm ?? 9999) - (b.distanceKm ?? 9999))
+          : data.repairCentres;
+        setRepairCentres(orderedCentres);
         setSelectedGarageDetails(null);
         setRouteResult(null);
         if (data.daaRankingMeta) setDaaRankingMeta(data.daaRankingMeta);
-        setSelectedGarageForRoute(data.repairCentres.length > 0 ? data.repairCentres[0] : null);
+        setSelectedGarageForRoute(orderedCentres.length > 0 ? orderedCentres[0] : null);
       }
     } catch {
       if (reqSeq !== garageRequestSeqRef.current) return;
@@ -3529,11 +3532,21 @@ function App() {
                           style={{
                             fontSize: '12px',
                             color: '#475569',
-                            marginBottom: '14px',
+                            marginBottom: '6px',
                             fontWeight: 500,
                           }}
                         >
                           Rating: <strong style={{ color: '#0f172a' }}>{ratingText}</strong> ({reviewCount} {reviewCount === 1 ? 'review' : 'reviews'})
+                        </div>
+                        <div
+                          style={{
+                            fontSize: '12px',
+                            color: '#475569',
+                            marginBottom: '14px',
+                            fontWeight: 500,
+                          }}
+                        >
+                          Contact: <strong style={{ color: '#0f172a' }}>{hasPhone ? primaryPhone : 'Not listed'}</strong>
                         </div>
                       </div>
 
@@ -3566,7 +3579,7 @@ function App() {
             ) : (
               <div className="empty-state">
                 <strong>
-                  No nearby garages found near {resolvedLocation?.name || activeLocationQuery} within {searchRadius} km
+                  No nearby garages found near {resolvedLocation?.name || activeLocationQuery} within {resolvedLocation?.radiusKm || searchRadius} km
                 </strong>
                 <span>Try expanding the search radius or searching a different city, area, or PIN code.</span>
               </div>

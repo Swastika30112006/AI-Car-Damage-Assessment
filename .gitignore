@@ -43,6 +43,11 @@ backend/runs/segment/runs/yolo26n_seg_10epoch_finetune/*.png
 backend/runs/segment/runs/yolo26n_seg_10epoch_finetune/*.jpg
 backend/runs/segment/runs/yolo26n_seg_10epoch_finetune/*.yaml
 backend/runs/segment/runs/yolo26n_seg_10epoch_finetune/*.csv
+backend/runs/segment/runs/yolo26n_seg_32epoch_calibrated/*.csv
+backend/runs/segment/runs/yolo26n_seg_32epoch_calibrated/*.png
+backend/runs/segment/runs/yolo26n_seg_32epoch_calibrated/*.jpg
+backend/runs/segment/runs/yolo26n_seg_32epoch_calibrated/*.yaml
+backend/runs/segment/runs/yolo26n_seg_32epoch_calibrated/weights/last.pt
 backend/yolo26n-seg.pt
 
 # Local database, Ultralytics settings, and training notebook

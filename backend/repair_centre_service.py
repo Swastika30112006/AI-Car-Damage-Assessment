@@ -9,6 +9,7 @@ All distances calculated via the Haversine formula.
 import math
 import os
 import re
+import time
 from typing import Any, Dict, List, Optional, Tuple
 
 import requests
@@ -311,6 +312,7 @@ def geocode_city_or_area(query: str) -> Optional[Tuple[float, float, str]]:
             "format": "json",
             "limit": 3,
             "addressdetails": 1,
+            "accept-language": "en",
         })
         param_attempts.append({
             "q": normalized_q,
@@ -318,6 +320,7 @@ def geocode_city_or_area(query: str) -> Optional[Tuple[float, float, str]]:
             "format": "json",
             "limit": 3,
             "addressdetails": 1,
+            "accept-language": "en",
         })
     else:
         param_attempts.append({
@@ -326,12 +329,21 @@ def geocode_city_or_area(query: str) -> Optional[Tuple[float, float, str]]:
             "format": "json",
             "limit": 5,
             "addressdetails": 1,
+            "accept-language": "en",
         })
         param_attempts.append({
             "q": f"{normalized_q}, India",
             "format": "json",
             "limit": 5,
             "addressdetails": 1,
+            "accept-language": "en",
+        })
+        param_attempts.append({
+            "q": normalized_q,
+            "format": "json",
+            "limit": 5,
+            "addressdetails": 1,
+            "accept-language": "en",
         })
 
     for params in param_attempts:
@@ -384,6 +396,7 @@ def reverse_geocode_coordinates(lat: float, lon: float) -> Optional[str]:
                 "format": "jsonv2",
                 "addressdetails": 1,
                 "zoom": 16,
+                "accept-language": "en",
             },
             headers=HEADERS,
             timeout=8,
@@ -523,22 +536,26 @@ def _fetch_nominatim_nearby_garages(lat: float, lon: float, radius_km: float) ->
     results: List[Dict[str, Any]] = []
     seen_ids = set()
 
-    for query_str in ("[shop=car_repair]", "car repair"):
+    for idx, query_str in enumerate(("[shop=car_repair]", "[amenity=car_repair]", "car repair", "auto repair")):
+        if len(results) >= 12:
+            break
+        if idx > 0:
+            time.sleep(0.35)
         try:
             resp = requests.get(
                 NOMINATIM_SEARCH_URL,
                 params={
                     "q": query_str,
-                    "countrycodes": "in",
                     "viewbox": viewbox,
                     "bounded": 1,
                     "format": "json",
                     "limit": 35,
                     "addressdetails": 1,
                     "extratags": 1,
+                    "accept-language": "en",
                 },
                 headers=HEADERS,
-                timeout=8,
+                timeout=10,
             )
             if resp.status_code != 200:
                 continue
@@ -549,15 +566,15 @@ def _fetch_nominatim_nearby_garages(lat: float, lon: float, radius_km: float) ->
             for item in data:
                 osm_cls = item.get("class", "")
                 osm_type = item.get("type", "")
-                if osm_cls not in ("shop", "amenity", "craft") or osm_type not in ("car_repair", "car"):
-                    continue
-
                 name = (item.get("name") or "").strip()
                 if not name:
                     continue
                 name_lower = name.lower()
+                is_auto_name = any(k in name_lower for k in ("motor", "auto", "garage", "workshop", "service", "dent", "paint", "body", "car care"))
+                if osm_cls not in ("shop", "amenity", "craft") or (osm_type not in ("car_repair", "car", "tyres") and not is_auto_name):
+                    continue
                 # Skip two-wheeler-only or generic road placeholders
-                if ("two wheeler" in name_lower or "bike" in name_lower) and "car" not in name_lower:
+                if ("two wheeler" in name_lower or "bike" in name_lower or "motorcycle" in name_lower or "scooter" in name_lower) and "car" not in name_lower:
                     continue
                 if name_lower in ("service road", "car repair", "garage"):
                     continue
@@ -597,7 +614,7 @@ def fetch_osm_repair_centres(lat: float, lon: float, radius_km: float = 15.0) ->
     """
     radius_meters = int(min(max(radius_km, 1.0), 75.0) * 1000)
     query = f"""
-    [out:json][timeout:10];
+    [out:json][timeout:15];
     (
       node["shop"="car_repair"](around:{radius_meters},{lat},{lon});
       way["shop"="car_repair"](around:{radius_meters},{lat},{lon});
@@ -605,6 +622,8 @@ def fetch_osm_repair_centres(lat: float, lon: float, radius_km: float = 15.0) ->
       way["amenity"="car_repair"](around:{radius_meters},{lat},{lon});
       node["craft"="car_repair"](around:{radius_meters},{lat},{lon});
       way["craft"="car_repair"](around:{radius_meters},{lat},{lon});
+      node["shop"="car"]["service:vehicle:car_repair"="yes"](around:{radius_meters},{lat},{lon});
+      way["shop"="car"]["service:vehicle:car_repair"="yes"](around:{radius_meters},{lat},{lon});
     );
     out center 40;
     """
@@ -613,7 +632,7 @@ def fetch_osm_repair_centres(lat: float, lon: float, radius_km: float = 15.0) ->
 
     for overpass_url in OVERPASS_API_URLS:
         try:
-            resp = requests.post(overpass_url, data={"data": query}, headers=HEADERS, timeout=4)
+            resp = requests.post(overpass_url, data={"data": query}, headers=HEADERS, timeout=10)
             if resp.status_code != 200:
                 continue
             data = resp.json()
@@ -742,7 +761,7 @@ def search_nearby_repair_centres_with_meta(
     initial_radius = max(1.0, float(radius_km))
     radius_steps = [initial_radius]
     if auto_expand:
-        for step in (25.0, 45.0, 75.0):
+        for step in (50.0, 75.0):
             if initial_radius < step <= max_radius_km:
                 radius_steps.append(step)
 
