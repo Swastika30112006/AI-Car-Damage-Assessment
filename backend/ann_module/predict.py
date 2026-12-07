@@ -15,14 +15,21 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple, Union
 
 import numpy as np
-import torch
 
-from backend.ann_module.model import (
-    ANNCostRegressor,
-    ANNSeverityClassifier,
-    IDX_TO_CLASS,
-    SEVERITY_CLASSES,
-)
+try:
+    import torch
+    from backend.ann_module.model import (
+        ANNCostRegressor,
+        ANNSeverityClassifier,
+        IDX_TO_CLASS,
+        SEVERITY_CLASSES,
+    )
+    TORCH_AVAILABLE = True
+except Exception:
+    TORCH_AVAILABLE = False
+    SEVERITY_CLASSES = ["Minor", "Moderate", "Severe"]
+    IDX_TO_CLASS = {i: c for i, c in enumerate(SEVERITY_CLASSES)}
+
 from backend.ann_module.preprocessing import (
     ANNPreprocessor,
     extract_structured_features,
@@ -40,8 +47,9 @@ class ANNDamagePredictor:
 
     def __init__(self, models_dir: Path = SAVED_MODELS_DIR):
         self.models_dir = Path(models_dir)
-        self.cost_model: Optional[ANNCostRegressor] = None
-        self.severity_model: Optional[ANNSeverityClassifier] = None
+        self.cost_model: Optional[Any] = None
+        self.severity_model: Optional[Any] = None
+        self._np_weights: Optional[Dict[str, np.ndarray]] = None
         self.preprocessor: Optional[ANNPreprocessor] = None
         self.cost_target_scale: float = 10000.0
         self.evaluation_report: Dict[str, Any] = {}
@@ -50,14 +58,29 @@ class ANNDamagePredictor:
 
         self._load_saved_artifacts()
 
+    @staticmethod
+    def _numpy_mlp_forward(x: np.ndarray, weights: Dict[str, np.ndarray], prefix: str) -> np.ndarray:
+        """Executes 4-layer ReLU MLP forward pass (64 -> 32 -> 16 -> out) purely in NumPy."""
+        h = x.astype(np.float32)
+        for layer_idx in (0, 3, 6):
+            w = weights[f"{prefix}network.{layer_idx}.weight"]
+            b = weights[f"{prefix}network.{layer_idx}.bias"]
+            h = np.maximum(0.0, h @ w.T + b)
+        w_out = weights[f"{prefix}network.8.weight"]
+        b_out = weights[f"{prefix}network.8.bias"]
+        return h @ w_out.T + b_out
+
     def _load_saved_artifacts(self):
-        """Attempts to load trained weights, preprocessor, and evaluation report."""
+        """Attempts to load trained weights (prefers lightweight NumPy NPZ, falls back to PyTorch .pt)."""
+        npz_path = self.models_dir / "ann_weights.npz"
         cost_path = self.models_dir / "ann_cost_model.pt"
         sev_path = self.models_dir / "ann_severity_model.pt"
         prep_path = self.models_dir / "preprocessor_pipeline.json"
         rep_path = self.models_dir / "ann_evaluation_report.json"
 
-        if not (cost_path.is_file() and sev_path.is_file() and prep_path.is_file()):
+        has_npz = npz_path.is_file() and prep_path.is_file()
+        has_pt = TORCH_AVAILABLE and cost_path.is_file() and sev_path.is_file() and prep_path.is_file()
+        if not (has_npz or has_pt):
             self.is_trained = False
             self.load_status = "not_trained"
             logger.info("ANN model artifacts not found at %s. Status: not_trained.", self.models_dir)
@@ -68,28 +91,33 @@ class ANNDamagePredictor:
             self.preprocessor = ANNPreprocessor.load(prep_path)
             input_dim = self.preprocessor.feature_dim
 
-            # 2. Load Cost Regressor
-            cost_ckpt = torch.load(cost_path, map_location="cpu")
-            self.cost_target_scale = float(cost_ckpt.get("target_scale", 10000.0))
-            self.cost_model = ANNCostRegressor(input_dim=input_dim, dropout_rate=0.0)
-            self.cost_model.load_state_dict(cost_ckpt["state_dict"])
-            self.cost_model.eval()
+            if has_npz:
+                with np.load(npz_path) as data:
+                    self._np_weights = {k: data[k] for k in data.files}
+                self.cost_target_scale = float(self._np_weights["cost_target_scale"][0])
+                logger.info("ANN lightweight NumPy weights loaded! Input dimension: %d.", input_dim)
+            else:
+                # Fallback to PyTorch checkpoints
+                cost_ckpt = torch.load(cost_path, map_location="cpu")
+                self.cost_target_scale = float(cost_ckpt.get("target_scale", 10000.0))
+                self.cost_model = ANNCostRegressor(input_dim=input_dim, dropout_rate=0.0)
+                self.cost_model.load_state_dict(cost_ckpt["state_dict"])
+                self.cost_model.eval()
 
-            # 3. Load Severity Classifier
-            sev_ckpt = torch.load(sev_path, map_location="cpu")
-            num_classes = int(sev_ckpt.get("num_classes", len(SEVERITY_CLASSES)))
-            self.severity_model = ANNSeverityClassifier(input_dim=input_dim, num_classes=num_classes, dropout_rate=0.0)
-            self.severity_model.load_state_dict(sev_ckpt["state_dict"])
-            self.severity_model.eval()
+                sev_ckpt = torch.load(sev_path, map_location="cpu")
+                num_classes = int(sev_ckpt.get("num_classes", len(SEVERITY_CLASSES)))
+                self.severity_model = ANNSeverityClassifier(input_dim=input_dim, num_classes=num_classes, dropout_rate=0.0)
+                self.severity_model.load_state_dict(sev_ckpt["state_dict"])
+                self.severity_model.eval()
+                logger.info("ANN PyTorch models successfully loaded! Input dimension: %d.", input_dim)
 
-            # 4. Load Evaluation Report
+            # Load Evaluation Report
             if rep_path.is_file():
                 with open(rep_path, "r", encoding="utf-8") as f:
                     self.evaluation_report = json.load(f)
 
             self.is_trained = True
             self.load_status = "trained"
-            logger.info("ANN Models successfully loaded! Input dimension: %d.", input_dim)
 
         except Exception as err:
             logger.warning("Failed to load ANN artifacts: %s. Reverting to not_trained status.", err)
@@ -145,7 +173,7 @@ class ANNDamagePredictor:
             total_detections_count=total_detections,
         )
 
-        if not self.is_trained or self.cost_model is None or self.severity_model is None or self.preprocessor is None:
+        if not self.is_trained or self.preprocessor is None or (self._np_weights is None and (self.cost_model is None or self.severity_model is None)):
             # Explicit Untrained Status: Never present fallback as an actual ANN prediction
             return {
                 "isTrained": False,
@@ -158,27 +186,34 @@ class ANNDamagePredictor:
             }
 
         try:
-            # Preprocess features
             x_arr = self.preprocessor.transform([features])
-            x_tensor = torch.tensor(x_arr)
-
-            with torch.no_grad():
-                # Severity prediction
-                sev_logits = self.severity_model(x_tensor)
-                sev_probs = torch.softmax(sev_logits, dim=-1).squeeze(0).numpy()
+            if self._np_weights is not None:
+                sev_logits = self._numpy_mlp_forward(x_arr, self._np_weights, "sev__")[0]
+                shifted = sev_logits - np.max(sev_logits)
+                exp_s = np.exp(shifted)
+                sev_probs = exp_s / np.sum(exp_s)
                 pred_class_idx = int(np.argmax(sev_probs))
                 pred_severity = IDX_TO_CLASS[pred_class_idx]
                 sev_conf = float(sev_probs[pred_class_idx])
 
-                # Cost prediction
-                cost_scaled = self.cost_model(x_tensor).item()
-                raw_cost = max(500.0, float(cost_scaled * self.cost_target_scale))
-                predicted_cost = int(round(raw_cost / 100.0) * 100)
+                cost_scaled = float(self._numpy_mlp_forward(x_arr, self._np_weights, "cost__").reshape(-1)[0])
+            else:
+                x_tensor = torch.tensor(x_arr)
+                with torch.no_grad():
+                    sev_logits = self.severity_model(x_tensor)
+                    sev_probs = torch.softmax(sev_logits, dim=-1).squeeze(0).numpy()
+                    pred_class_idx = int(np.argmax(sev_probs))
+                    pred_severity = IDX_TO_CLASS[pred_class_idx]
+                    sev_conf = float(sev_probs[pred_class_idx])
+                    cost_scaled = self.cost_model(x_tensor).item()
 
-                # Prediction interval (±15%)
-                margin = max(400, int(round(predicted_cost * 0.15 / 100.0) * 100))
-                cost_min = max(500, predicted_cost - margin)
-                cost_max = predicted_cost + margin
+            raw_cost = max(500.0, float(cost_scaled * self.cost_target_scale))
+            predicted_cost = int(round(raw_cost / 100.0) * 100)
+
+            # Prediction interval (±15%)
+            margin = max(400, int(round(predicted_cost * 0.15 / 100.0) * 100))
+            cost_min = max(500, predicted_cost - margin)
+            cost_max = predicted_cost + margin
 
             prob_dict = {
                 cname: round(float(sev_probs[i]), 3)

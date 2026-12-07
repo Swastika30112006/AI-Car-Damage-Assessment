@@ -3,6 +3,10 @@ FROM python:3.13-slim
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
+    OMP_NUM_THREADS=1 \
+    MKL_NUM_THREADS=1 \
+    OPENBLAS_NUM_THREADS=1 \
+    MALLOC_ARENA_MAX=2 \
     PORT=7860
 
 # System libraries required by OpenCV / PyTorch on headless Linux
@@ -17,14 +21,9 @@ RUN useradd -m -u 1000 user
 
 WORKDIR /app
 
-# Install CPU-only PyTorch first so ultralytics reuses CPU wheels instead of pulling CUDA
-RUN pip install --no-cache-dir --index-url https://download.pytorch.org/whl/cpu \
-    torch torchvision
-
-# Install Python backend requirements
+# Install Python backend requirements (lightweight ONNXRuntime + OpenCV-headless, no 1.5GB PyTorch bloat)
 COPY --chown=user:user backend/requirements.txt /app/backend/requirements.txt
 RUN pip install --no-cache-dir -r /app/backend/requirements.txt \
-    && pip uninstall -y opencv-python \
     && pip install --no-cache-dir opencv-python-headless
 
 # Copy runtime backend code, model weights, artifacts, and lightweight blockchain service

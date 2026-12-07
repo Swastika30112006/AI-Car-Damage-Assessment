@@ -241,22 +241,40 @@ def _refine_dent_roi(
             smoothed = cv2.morphologyEx((roi_coarse > 0).astype(np.uint8) * 255, cv2.MORPH_CLOSE, k)
             return smoothed
 
-    # Otherwise refine via OpenCV GrabCut on actual pixel values
+    # Otherwise refine via OpenCV GrabCut on actual pixel values (capped at 200px long edge for fast low-RAM execution)
     try:
-        gc_mask = np.full((h, w), cv2.GC_PR_BGD, dtype=np.uint8)
-        margin_y = max(2, int(h * 0.12))
-        margin_x = max(2, int(w * 0.12))
-        gc_mask[margin_y : h - margin_y, margin_x : w - margin_x] = cv2.GC_PR_FGD
-        if roi_coarse is not None and np.any(roi_coarse > 0):
+        max_gc_edge = 200
+        scale = min(1.0, float(max_gc_edge) / float(max(h, w)))
+        if scale < 1.0:
+            gc_w = max(12, int(round(w * scale)))
+            gc_h = max(12, int(round(h * scale)))
+            gc_bgr = cv2.resize(roi_bgr, (gc_w, gc_h), interpolation=cv2.INTER_AREA)
+            gc_coarse = (
+                cv2.resize(roi_coarse, (gc_w, gc_h), interpolation=cv2.INTER_NEAREST)
+                if roi_coarse is not None
+                else None
+            )
+        else:
+            gc_w, gc_h = w, h
+            gc_bgr = roi_bgr
+            gc_coarse = roi_coarse
+
+        gc_mask = np.full((gc_h, gc_w), cv2.GC_PR_BGD, dtype=np.uint8)
+        margin_y = max(2, int(gc_h * 0.12))
+        margin_x = max(2, int(gc_w * 0.12))
+        gc_mask[margin_y : gc_h - margin_y, margin_x : gc_w - margin_x] = cv2.GC_PR_FGD
+        if gc_coarse is not None and np.any(gc_coarse > 0):
             erode_k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
-            core = cv2.erode((roi_coarse > 0).astype(np.uint8), erode_k)
+            core = cv2.erode((gc_coarse > 0).astype(np.uint8), erode_k)
             gc_mask[core > 0] = cv2.GC_PR_FGD
-            gc_mask[roi_coarse == 0] = cv2.GC_BGD
+            gc_mask[gc_coarse == 0] = cv2.GC_BGD
 
         bgd_model = np.zeros((1, 65), np.float64)
         fgd_model = np.zeros((1, 65), np.float64)
-        cv2.grabCut(roi_bgr, gc_mask, None, bgd_model, fgd_model, 3, cv2.GC_INIT_WITH_MASK)
+        cv2.grabCut(gc_bgr, gc_mask, None, bgd_model, fgd_model, 3, cv2.GC_INIT_WITH_MASK)
         fg = np.where((gc_mask == cv2.GC_FGD) | (gc_mask == cv2.GC_PR_FGD), 255, 0).astype(np.uint8)
+        if scale < 1.0:
+            fg = cv2.resize(fg, (w, h), interpolation=cv2.INTER_NEAREST)
         fg_ratio = float(np.count_nonzero(fg)) / float(h * w)
         if 0.08 <= fg_ratio <= 0.90:
             k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))

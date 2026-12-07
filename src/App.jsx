@@ -23,7 +23,7 @@ const fetchWithTimeout = async (url, options = {}, timeoutMs = 110000) => {
   }
 };
 
-const checkBackendHealth = async (timeoutMs = 15000) => {
+const checkBackendHealth = async (timeoutMs = 20000) => {
   try {
     const res = await fetchWithTimeout(apiUrl('/api/health'), { method: 'GET' }, timeoutMs);
     const data = await res.json().catch(() => null);
@@ -33,7 +33,7 @@ const checkBackendHealth = async (timeoutMs = 15000) => {
   }
 };
 
-const prepareUploadImage = async (file, maxLongEdge = 720) => {
+const prepareUploadImage = async (file, maxLongEdge = 896) => {
   if (!file || typeof document === 'undefined') return file;
   try {
     const objectUrl = URL.createObjectURL(file);
@@ -1080,7 +1080,7 @@ function App() {
       const data = await response.json().catch(() => null);
       if (!response.ok) {
         if (response.status === 502 || response.status === 504 || response.status === 503) {
-          const health = await checkBackendHealth(8000);
+          const health = await checkBackendHealth(15000);
           if (health.ok) {
             throw new Error(`The backend (${BACKEND_LABEL}) returned HTTP ${response.status} while processing this photo. Please try a smaller photo or retry shortly.`);
           }
@@ -1114,7 +1114,7 @@ function App() {
         if (requestError?.name === 'AbortError') {
           setError(`Analysis request timed out waiting for ${BACKEND_LABEL}. If the server was waking up from sleep, please retry.`);
         } else if (msg.includes('Failed to fetch') || msg.includes('NetworkError')) {
-          const health = await checkBackendHealth(8000);
+          const health = await checkBackendHealth(15000);
           if (health.ok) {
             setError(`Connected to ${BACKEND_LABEL}, but the image upload failed during server processing (possible timeout or memory limit). Please try again.`);
           } else {
@@ -1226,7 +1226,7 @@ function App() {
       if (err?.name === 'AbortError') {
         setError(`Multi-angle assessment timed out waiting for ${BACKEND_LABEL}. Please retry.`);
       } else if (msg.includes('Failed to fetch') || msg.includes('NetworkError')) {
-        const health = await checkBackendHealth(8000);
+        const health = await checkBackendHealth(15000);
         if (health.ok) {
           setError(`Connected to ${BACKEND_LABEL}, but multi-angle processing failed (possible timeout or memory limit). Please try fewer or smaller photos.`);
         } else {

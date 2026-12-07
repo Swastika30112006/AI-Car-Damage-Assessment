@@ -55,6 +55,7 @@ backend/runs/segment/runs/yolo26n_seg_10epoch_finetune/weights/last.pt
 backend/runs/segment/runs/yolo26n_seg_10epoch_finetune/weights/best_10epoch_backup.pt
 backend/runs/segment/runs/yolo26n_seg_32epoch_calibrated/*.csv
 backend/runs/segment/runs/yolo26n_seg_32epoch_calibrated/weights/last.pt
+backend/runs/segment/runs/yolo26n_seg_32epoch_calibrated/weights/best.pt
 backend/yolo26n-seg.pt
 
 # Local runtime SQLite database (auto-created cleanly on startup)

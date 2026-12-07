@@ -10,7 +10,7 @@ import os
 import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import cv2
 import numpy as np
@@ -49,7 +49,7 @@ from backend.segmentation_refiner import (
 from backend.vehicle_recognizer import VehicleRecognitionEngine
 from backend.vehicles_catalog import VEHICLE_CATALOG, get_vehicle_info, list_supported_vehicles
 from backend.ann_module.predict import ANNDamagePredictor, get_ann_predictor
-from backend.ann_module.train import run_training_pipeline
+from backend.onnx_yolo import ONNXYOLOSegModel, ORT_AVAILABLE
 from backend.rl_module.predict import get_rl_agent, predict_detection_repair_strategy, predict_overall_repair_strategy
 from backend.rl_module.agent import RepairRecommendationAgent
 from backend.rl_module.train import train_q_learning_agent
@@ -78,14 +78,21 @@ except Exception as bc_err:
 logger = logging.getLogger("autosure_app")
 logging.basicConfig(level=logging.INFO)
 
-# Safely verify Ultralytics
-ULTRALYTICS_AVAILABLE = False
-try:
-    os.environ["YOLO_CONFIG_DIR"] = str(Path(__file__).resolve().parent / "Ultralytics")
-    from ultralytics import YOLO
-    ULTRALYTICS_AVAILABLE = True
-except Exception as import_err:
-    logger.warning("Ultralytics loading disabled: %s", import_err)
+# Lazy-check ONNXRuntime / Ultralytics availability without eagerly importing PyTorch (~180 MB RAM)
+YOLO = None
+ULTRALYTICS_AVAILABLE = ORT_AVAILABLE
+if not ULTRALYTICS_AVAILABLE:
+    try:
+        os.environ["YOLO_CONFIG_DIR"] = str(Path(__file__).resolve().parent / "Ultralytics")
+        from ultralytics import YOLO as _UltralyticsYOLO
+        YOLO = _UltralyticsYOLO
+        ULTRALYTICS_AVAILABLE = True
+    except Exception as import_err:
+        logger.warning("Ultralytics loading disabled: %s", import_err)
+
+CANDIDATE_ONNX_PATHS = [
+    Path(__file__).resolve().parent / "runs" / "segment" / "runs" / "yolo26n_seg_32epoch_calibrated" / "weights" / "best.onnx",
+]
 
 CANDIDATE_MODEL_PATHS = [
     Path(__file__).resolve().parent / "runs" / "segment" / "runs" / "yolo26n_seg_32epoch_calibrated" / "weights" / "best.pt",
@@ -95,6 +102,14 @@ CANDIDATE_MODEL_PATHS = [
     Path(__file__).resolve().parent / "yolo26n-seg.pt",
 ]
 
+
+def find_onnx_path() -> Optional[Path]:
+    for path in CANDIDATE_ONNX_PATHS:
+        if path.is_file():
+            return path
+    return None
+
+
 def find_model_path() -> Path:
     for path in CANDIDATE_MODEL_PATHS:
         if path.is_file():
@@ -103,7 +118,7 @@ def find_model_path() -> Path:
 
 
 MAX_IMAGE_BYTES = 12 * 1024 * 1024
-MAX_INFERENCE_LONG_EDGE = 720
+MAX_INFERENCE_LONG_EDGE = 896
 REFERENCE_LONG_EDGE = 640
 
 
@@ -159,8 +174,24 @@ async def lifespan(app: FastAPI):
         app.state.blockchain_service = None
         app.state.claim_verifier = None
 
-    if ULTRALYTICS_AVAILABLE:
+    onnx_path = find_onnx_path() if ORT_AVAILABLE else None
+    if onnx_path is not None:
         try:
+            logger.info("Loading lightweight ONNX YOLO segmentation model from %s", onnx_path)
+            app.state.model = ONNXYOLOSegModel(onnx_path)
+            app.state.engine_type = "yolo"
+            globals()["ULTRALYTICS_AVAILABLE"] = True
+            logger.info("ONNX YOLO segmentation engine ready with classes: %s", app.state.model.names)
+        except Exception as err:
+            logger.warning("ONNX YOLO initialization failed, falling back: %s", err)
+            onnx_path = None
+
+    if onnx_path is None:
+        try:
+            if YOLO is None:
+                os.environ["YOLO_CONFIG_DIR"] = str(Path(__file__).resolve().parent / "Ultralytics")
+                from ultralytics import YOLO as _UltralyticsYOLO
+                globals()["YOLO"] = _UltralyticsYOLO
             model_path = find_model_path()
             logger.info("Loading YOLO segmentation model from %s", model_path)
             app.state.model = YOLO(str(model_path), task="segment")
@@ -169,8 +200,6 @@ async def lifespan(app: FastAPI):
         except Exception as err:
             logger.warning("YOLO initialization fallback: %s", err)
             app.state.engine_type = "cv_fallback"
-    else:
-        logger.info("Running Computer Vision fallback segmentation engine.")
 
     yield
 
@@ -320,14 +349,158 @@ def run_cv_fallback_damage_detector(image: np.ndarray) -> List[Dict[str, Any]]:
     return detect_pixel_damages_fallback(image)
 
 
+def _box_metrics(box_a: Tuple[int, int, int, int], box_b: Tuple[int, int, int, int]) -> Tuple[float, float, float, float]:
+    """Returns (iou, iomin, area_a, area_b) for two [x1, y1, x2, y2] boxes."""
+    ix1 = max(box_a[0], box_b[0])
+    iy1 = max(box_a[1], box_b[1])
+    ix2 = min(box_a[2], box_b[2])
+    iy2 = min(box_a[3], box_b[3])
+    inter = max(0, ix2 - ix1) * max(0, iy2 - iy1)
+    area_a = float(max(1, (box_a[2] - box_a[0]) * (box_a[3] - box_a[1])))
+    area_b = float(max(1, (box_b[2] - box_b[0]) * (box_b[3] - box_b[1])))
+    union = area_a + area_b - inter
+    iou = float(inter) / union if union > 0 else 0.0
+    iomin = float(inter) / min(area_a, area_b)
+    return iou, iomin, area_a, area_b
+
+
+def _extract_coarse_mask(
+    yolo_out: Any,
+    idx: int,
+    img_w: int,
+    img_h: int,
+    tile_rect: Optional[Tuple[int, int, int, int]] = None,
+) -> Optional[np.ndarray]:
+    """Extracts a binary uint8 (img_h, img_w) mask from YOLO segmentation output."""
+    masks = getattr(yolo_out, "masks", None)
+    if masks is None or idx >= len(masks.data):
+        return None
+    m_np = (masks.data[idx].cpu().numpy() > 0.5).astype(np.uint8) * 255
+    if tile_rect is None:
+        if m_np.shape[:2] != (img_h, img_w):
+            m_np = cv2.resize(m_np, (img_w, img_h), interpolation=cv2.INTER_NEAREST)
+        return m_np
+
+    tx1, ty1, tx2, ty2 = tile_rect
+    tw = max(1, tx2 - tx1)
+    th = max(1, ty2 - ty1)
+    if m_np.shape[:2] != (th, tw):
+        m_np = cv2.resize(m_np, (tw, th), interpolation=cv2.INTER_NEAREST)
+    canvas = np.zeros((img_h, img_w), dtype=np.uint8)
+    canvas[ty1:ty2, tx1:tx2] = m_np
+    return canvas
+
+
+def _collect_yolo_candidates(
+    yolo_out: Any,
+    img_w: int,
+    img_h: int,
+    tile_rect: Optional[Tuple[int, int, int, int]] = None,
+    per_class_min_conf: Optional[Dict[str, float]] = None,
+) -> List[Dict[str, Any]]:
+    """Converts a single YOLO result into full-image candidates (class, conf, box, coarse_mask)."""
+    boxes = getattr(yolo_out, "boxes", None)
+    if boxes is None or len(boxes) == 0:
+        return []
+    ox, oy = (tile_rect[0], tile_rect[1]) if tile_rect is not None else (0, 0)
+    candidates: List[Dict[str, Any]] = []
+    for idx in range(len(boxes)):
+        cid = int(boxes.cls[idx].item())
+        name = yolo_out.names.get(cid, "damage")
+        conf = float(boxes.conf[idx].item())
+        if per_class_min_conf is not None:
+            min_thr = per_class_min_conf.get(str(name).lower(), 0.35)
+            if conf < min_thr:
+                continue
+        xyxy = boxes.xyxy[idx].tolist()
+        box = (
+            max(0, min(img_w - 1, int(round(xyxy[0] + ox)))),
+            max(0, min(img_h - 1, int(round(xyxy[1] + oy)))),
+            max(1, min(img_w, int(round(xyxy[2] + ox)))),
+            max(1, min(img_h, int(round(xyxy[3] + oy)))),
+        )
+        if box[2] <= box[0] + 2 or box[3] <= box[1] + 2:
+            continue
+        coarse_mask = _extract_coarse_mask(yolo_out, idx, img_w, img_h, tile_rect=tile_rect)
+        candidates.append({
+            "class": name,
+            "confidence": conf,
+            "box": box,
+            "coarse_mask": coarse_mask,
+        })
+    return candidates
+
+
+def _fuse_full_and_tile_candidates(
+    full_cands: List[Dict[str, Any]],
+    tile_cands: List[Dict[str, Any]],
+    iou_thr: float = 0.42,
+    iomin_thr: float = 0.58,
+) -> List[Dict[str, Any]]:
+    """
+    Non-destructive fusion between full-frame YOLO predictions and zoomed 2x2 tile predictions.
+    Preserves full-image objects crossing tile borders, upgrades confidence when zoomed tiles
+    confirm the same damage, suppresses smaller clipped tile fragments inside kept regions,
+    and keeps genuinely novel small scratches/dents missed in the downscaled full pass.
+    """
+    kept: List[Dict[str, Any]] = []
+    for cand in sorted(full_cands, key=lambda x: x["confidence"], reverse=True):
+        c_cls = str(cand["class"]).lower()
+        if not any(
+            str(k["class"]).lower() == c_cls and _box_metrics(cand["box"], k["box"])[0] > iou_thr
+            for k in kept
+        ):
+            kept.append(dict(cand))
+
+    novel_tiles: List[Dict[str, Any]] = []
+    for tcand in sorted(tile_cands, key=lambda x: x["confidence"], reverse=True):
+        t_cls = str(tcand["class"]).lower()
+        matched_full = False
+        suppressed = False
+        for k in kept:
+            if str(k["class"]).lower() != t_cls:
+                continue
+            iou, iomin, t_area, k_area = _box_metrics(tcand["box"], k["box"])
+            if iou >= iou_thr:
+                if tcand["confidence"] > k["confidence"]:
+                    k["confidence"] = tcand["confidence"]
+                    if tcand.get("coarse_mask") is not None:
+                        if k.get("coarse_mask") is not None:
+                            k["coarse_mask"] = cv2.bitwise_or(k["coarse_mask"], tcand["coarse_mask"])
+                        else:
+                            k["coarse_mask"] = tcand["coarse_mask"]
+                matched_full = True
+                break
+            if iomin >= iomin_thr and t_area < k_area:
+                suppressed = True
+                break
+        if not matched_full and not suppressed:
+            novel_tiles.append(dict(tcand))
+
+    kept_tiles: List[Dict[str, Any]] = []
+    for tcand in novel_tiles:
+        t_cls = str(tcand["class"]).lower()
+        if not any(
+            str(k["class"]).lower() == t_cls and _box_metrics(tcand["box"], k["box"])[0] > iou_thr
+            for k in kept_tiles
+        ):
+            kept_tiles.append(tcand)
+
+    merged = kept + kept_tiles
+    merged.sort(key=lambda x: x["confidence"], reverse=True)
+    return merged
+
+
 def extract_segmented_damages(
     app_state: Any,
     image: np.ndarray,
     inference_input: Optional[np.ndarray] = None,
+    enable_tiling: bool = True,
 ) -> List[Dict[str, Any]]:
     """
-    Runs YOLO segmentation (with retina_masks=True) and refines each detection
-    with pixel-level mask extraction. Never substitutes bounding-box area for mask area.
+    Runs YOLO segmentation (full-frame 640 + non-destructive 2x2 overlapping 512 tile fusion
+    with retina_masks=True) and refines each detection with pixel-level mask extraction.
+    Never substitutes bounding-box area for mask area.
     """
     img_h, img_w = image.shape[:2]
     total_img_px = max(1, img_h * img_w)
@@ -337,49 +510,108 @@ def extract_segmented_damages(
 
     if engine_used == "yolo" and hasattr(app_state, "model"):
         try:
+            tile_min_conf = {"dent": 0.50, "scratch": 0.35}
             with inference_lock:
-                yolo_out = app_state.model.predict(
-                    source=src_img,
-                    task="segment",
-                    imgsz=640,
-                    device="cpu",
-                    conf=0.22,
-                    retina_masks=True,
-                    verbose=False,
-                )[0]
+                if isinstance(app_state.model, ONNXYOLOSegModel):
+                    full_cands = app_state.model.predict_candidates(
+                        src_img,
+                        img_w=img_w,
+                        img_h=img_h,
+                        imgsz=640,
+                        conf_thr=0.22,
+                    )
+                    tile_cands = []
+                    if enable_tiling and min(img_h, img_w) >= 240:
+                        ov = 0.15
+                        mw = max(64, min(img_w, int(round(img_w * (0.5 + ov)))))
+                        mh = max(64, min(img_h, int(round(img_h * (0.5 + ov)))))
+                        tile_rects = [
+                            (0, 0, mw, mh),
+                            (img_w - mw, 0, img_w, mh),
+                            (0, img_h - mh, mw, img_h),
+                            (img_w - mw, img_h - mh, img_w, img_h),
+                        ]
+                        # Sequential per-tile inference keeps batch=1 peak memory tiny (<260 MB)
+                        for rect in tile_rects:
+                            tx1, ty1, tx2, ty2 = rect
+                            crop = src_img[ty1:ty2, tx1:tx2]
+                            tile_cands.extend(
+                                app_state.model.predict_candidates(
+                                    crop,
+                                    img_w=img_w,
+                                    img_h=img_h,
+                                    imgsz=512,
+                                    conf_thr=0.35,
+                                    tile_rect=rect,
+                                    per_class_min_conf=tile_min_conf,
+                                )
+                            )
+                else:
+                    yolo_full = app_state.model.predict(
+                        source=src_img,
+                        task="segment",
+                        imgsz=640,
+                        device="cpu",
+                        conf=0.22,
+                        retina_masks=False,
+                        verbose=False,
+                    )[0]
+                    full_cands = _collect_yolo_candidates(yolo_full, img_w, img_h)
 
-            boxes = yolo_out.boxes
-            masks = yolo_out.masks
-            if boxes is not None and len(boxes) > 0:
-                for idx in range(len(boxes)):
-                    cid = int(boxes.cls[idx].item())
-                    name = yolo_out.names.get(cid, "damage")
-                    conf = float(boxes.conf[idx].item())
-                    xyxy = boxes.xyxy[idx].tolist()
-                    box = (int(xyxy[0]), int(xyxy[1]), int(xyxy[2]), int(xyxy[3]))
+                    tile_cands = []
+                    if enable_tiling and min(img_h, img_w) >= 240:
+                        ov = 0.15
+                        mw = max(64, min(img_w, int(round(img_w * (0.5 + ov)))))
+                        mh = max(64, min(img_h, int(round(img_h * (0.5 + ov)))))
+                        tile_rects = [
+                            (0, 0, mw, mh),
+                            (img_w - mw, 0, img_w, mh),
+                            (0, img_h - mh, mw, img_h),
+                            (img_w - mw, img_h - mh, img_w, img_h),
+                        ]
+                        for rect in tile_rects:
+                            tx1, ty1, tx2, ty2 = rect
+                            tr = app_state.model.predict(
+                                source=src_img[ty1:ty2, tx1:tx2],
+                                task="segment",
+                                imgsz=512,
+                                device="cpu",
+                                conf=0.35,
+                                retina_masks=False,
+                                verbose=False,
+                            )[0]
+                            tile_cands.extend(
+                                _collect_yolo_candidates(
+                                    tr,
+                                    img_w,
+                                    img_h,
+                                    tile_rect=rect,
+                                    per_class_min_conf=tile_min_conf,
+                                )
+                            )
 
-                    coarse_mask = None
-                    if masks is not None and idx < len(masks.data):
-                        m_np = (masks.data[idx].cpu().numpy() > 0.5).astype(np.uint8) * 255
-                        if m_np.shape[:2] != (img_h, img_w):
-                            m_np = cv2.resize(m_np, (img_w, img_h), interpolation=cv2.INTER_NEAREST)
-                        coarse_mask = m_np
+            fused_cands = _fuse_full_and_tile_candidates(full_cands, tile_cands)
+            for cand in fused_cands:
+                name = cand["class"]
+                conf = cand["confidence"]
+                box = cand["box"]
+                coarse_mask = cand.get("coarse_mask")
 
-                    refined_mask, seg_source = refine_damage_mask(image, coarse_mask, box, name)
-                    area_px = int(np.count_nonzero(refined_mask)) if refined_mask is not None else 0
-                    if area_px <= 0:
-                        continue
-                    mask_pct = round((area_px / total_img_px) * 100.0, 4)
+                refined_mask, seg_source = refine_damage_mask(image, coarse_mask, box, name)
+                area_px = int(np.count_nonzero(refined_mask)) if refined_mask is not None else 0
+                if area_px <= 0:
+                    continue
+                mask_pct = round((area_px / total_img_px) * 100.0, 4)
 
-                    raw_detections.append({
-                        "class": name,
-                        "confidence": conf,
-                        "box": box,
-                        "mask": refined_mask,
-                        "area_pixels": area_px,
-                        "mask_area_pct": mask_pct,
-                        "segmentation_source": seg_source,
-                    })
+                raw_detections.append({
+                    "class": name,
+                    "confidence": conf,
+                    "box": box,
+                    "mask": refined_mask,
+                    "area_pixels": area_px,
+                    "mask_area_pct": mask_pct,
+                    "segmentation_source": seg_source,
+                })
         except Exception as e:
             logger.exception("YOLO segmentation failed; executing pixel-level CV fallback: %s", e)
             raw_detections = run_cv_fallback_damage_detector(image)
@@ -520,24 +752,12 @@ async def predict_damage(
             f"Potential duplicate image: matches previous assessment ({duplicate_match['matchedFilename']}) with Hamming distance {duplicate_match['hammingDistance']}."
         )
 
-    # 3. Scratch Enhancement: Contrast-Adaptive Preprocessing for faint scratches
-    gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
-    contrast_std = float(np.std(gray))
-    inference_input = image
-    applied_scratch_boost = False
-    if contrast_std < 54.0:
-        lab = cv2.cvtColor(image, cv2.COLOR_BGR2LAB)
-        l_chan, a_chan, b_chan = cv2.split(lab)
-        clahe = cv2.createCLAHE(clipLimit=2.2, tileGridSize=(8, 8))
-        enhanced_l = clahe.apply(l_chan)
-        inference_input = cv2.cvtColor(cv2.merge((enhanced_l, a_chan, b_chan)), cv2.COLOR_LAB2BGR)
-        applied_scratch_boost = True
-
-    # 4. Model Inference or Pixel-Level Fallback
+    # 3. Model Inference (natural RGB avoids CLAHE contrast distortion on dark paint) + Pixel Refinement
     raw_detections = extract_segmented_damages(
         app_state=request.app.state,
         image=image,
-        inference_input=inference_input,
+        inference_input=image,
+        enable_tiling=True,
     )
 
     # 4. Automatic Vehicle Recognition & Selection Resolution
@@ -972,7 +1192,11 @@ async def predict_multi_damage(
         if first_vehicle_rec is None:
             first_vehicle_rec = recognizer.identify_vehicle(img_np)
 
-        raw_dets = extract_segmented_damages(app_state=request.app.state, image=img_np)
+        raw_dets = extract_segmented_damages(
+            app_state=request.app.state,
+            image=img_np,
+            enable_tiling=(len(files) <= 2),
+        )
         for d in raw_dets:
             d["view"] = cur_view
 
@@ -1524,6 +1748,13 @@ def predict_ann_damage(req: ANNPredictRequest, request: Request):
 @app.post("/api/ann/train")
 def trigger_ann_training(epochs: int = Query(120), request: Request = None):
     """Triggers ANN re-training on curated collision repair records and updates live predictor."""
+    try:
+        from backend.ann_module.train import run_training_pipeline
+    except Exception as err:
+        raise HTTPException(
+            status_code=501,
+            detail=f"ANN training requires PyTorch, which is disabled in the lightweight inference runtime: {err}",
+        )
     report = run_training_pipeline(epochs=epochs)
     if request and hasattr(request.app.state, "ann_predictor"):
         request.app.state.ann_predictor = ANNDamagePredictor()

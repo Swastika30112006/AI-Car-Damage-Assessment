@@ -20,13 +20,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import cv2
 import numpy as np
 
-try:
-    import torch
-    import torch.nn as nn
-    import torchvision.models as models
-    TORCH_AVAILABLE = True
-except Exception:
-    TORCH_AVAILABLE = False
+# Visual silhouette + histogram/Sobel feature pipeline runs cleanly on OpenCV + NumPy without TorchVision overhead.
 
 from backend.vehicles_catalog import VEHICLE_CATALOG, get_vehicle_info
 
@@ -218,15 +212,7 @@ class VehicleRecognitionEngine:
 
     def __init__(self):
         self._feature_extractor = None
-        if TORCH_AVAILABLE:
-            try:
-                # Lightweight MobileNet feature backbone in evaluation mode
-                mobilenet = models.mobilenet_v3_small(weights=None)
-                mobilenet.eval()
-                self._feature_extractor = mobilenet.features
-                logger.info("Vehicle visual feature extractor initialized (MobileNetV3 backbone).")
-            except Exception as e:
-                logger.warning("Torch vision model loading skipped: %s", e)
+        logger.info("Vehicle visual feature extractor initialized (lightweight CV geometry + Sobel pipeline).")
 
     def is_close_up_panel_shot(self, image: np.ndarray) -> Tuple[bool, float, str]:
         """
