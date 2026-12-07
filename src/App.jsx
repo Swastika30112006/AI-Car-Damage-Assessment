@@ -6,12 +6,14 @@ const PRODUCTION_API_URL = 'https://ai-car-damage-assessment-dyc9.onrender.com';
 const isLocalDevHost =
   typeof window !== 'undefined' &&
   (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
-const API_BASE_URL = (
-  import.meta.env.VITE_API_URL ||
-  (isLocalDevHost ? '' : PRODUCTION_API_URL)
-).replace(/\/+$/, '');
+const isVercelHost =
+  typeof window !== 'undefined' &&
+  window.location.hostname.endsWith('.vercel.app');
+const API_BASE_URL = isLocalDevHost || isVercelHost
+  ? ''
+  : (import.meta.env.VITE_API_URL || PRODUCTION_API_URL).replace(/\/+$/, '');
 const apiUrl = (path) => `${API_BASE_URL}${path}`;
-const BACKEND_LABEL = API_BASE_URL || 'http://127.0.0.1:8000';
+const BACKEND_LABEL = API_BASE_URL || (isVercelHost ? window.location.origin : 'http://127.0.0.1:8000');
 
 const fetchWithTimeout = async (url, options = {}, timeoutMs = 110000) => {
   const controller = new AbortController();

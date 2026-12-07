@@ -360,6 +360,8 @@ def geocode_city_or_area(query: str) -> Optional[Tuple[float, float, str]]:
                         fallback=top.get("display_name", clean_q),
                     )
                     return lat, lon, display
+            elif resp.status_code in (403, 429, 500, 502, 503, 504):
+                network_error = True
         except requests.RequestException:
             network_error = True
         except Exception:
